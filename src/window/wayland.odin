@@ -1330,30 +1330,35 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 
 	ww.xkb_context = xkb_context_new(0)
 	if ww.xkb_context == nil {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "cannot create xkbcommon context"
 	}
 
 	dpy := wl_display_connect(nil)
 	if dpy == nil {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "cannot connect to Wayland display"
 	}
 	ww.display = dpy
 
 	reg := wl_display_get_registry(dpy)
 	if reg == nil {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "cannot get Wayland registry"
 	}
 	ww.registry = reg
 	wl_proxy_add_listener(reg, &ww.registry_listener, w)
 	if wl_display_roundtrip(dpy) < 0 {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "Wayland roundtrip failed"
 	}
 	if ww.compositor == nil || ww.xdg_wm_base == nil || ww.shm == nil {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "Wayland compositor lacks required globals"
 	}
 
@@ -1371,25 +1376,29 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 	}
 	// Second roundtrip receives seat capabilities and sets up input devices.
 	if wl_display_roundtrip(dpy) < 0 {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "Wayland input setup failed"
 	}
 
 	ww.surface = wl_compositor_create_surface(ww.compositor)
 	if ww.surface == nil {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "cannot create Wayland surface"
 	}
 	ww.cursor_surface = wl_compositor_create_surface(ww.compositor)
 	ww.xdg_surface = xdg_wm_base_get_xdg_surface(ww.xdg_wm_base, ww.surface)
 	if ww.xdg_surface == nil {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "cannot create xdg surface"
 	}
 	wl_proxy_add_listener(ww.xdg_surface, &ww.xdg_surface_listener, w)
 	ww.xdg_toplevel = xdg_surface_get_toplevel(ww.xdg_surface)
 	if ww.xdg_toplevel == nil {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "cannot create xdg toplevel"
 	}
 	wl_proxy_add_listener(ww.xdg_toplevel, &ww.xdg_toplevel_listener, w)
@@ -1403,17 +1412,20 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 
 	edpy := egl.GetPlatformDisplay(.WAYLAND_KHR, rawptr(dpy), nil)
 	if edpy == egl.NO_DISPLAY {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "cannot get EGL display"
 	}
 	ww.egl_display = edpy
 	major, minor: i32
 	if !egl.Initialize(edpy, &major, &minor) {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "eglInitialize failed"
 	}
 	if !egl.BindAPI(0x30A2) { // EGL_OPENGL_API
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "eglBindAPI failed"
 	}
 	config_attribs := [?]i32{
@@ -1428,19 +1440,22 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 	cfg: egl.Config
 	ncfg: i32
 	if !egl.ChooseConfig(edpy, &config_attribs[0], &cfg, 1, &ncfg) || ncfg < 1 {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "eglChooseConfig failed"
 	}
 	ww.egl_config = cfg
 	ewin := wl_egl_window_create(ww.surface, w.width, w.height)
 	if ewin == nil {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "cannot create wl_egl_window"
 	}
 	ww.egl_window = ewin
 	esurf := egl.CreateWindowSurface(edpy, cfg, cast(egl.NativeWindowType)ewin, nil)
 	if esurf == egl.NO_SURFACE {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "eglCreateWindowSurface failed"
 	}
 	ww.egl_surface = esurf
@@ -1455,12 +1470,14 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 		ctx = egl.CreateContext(edpy, cfg, egl.NO_CONTEXT, nil)
 	}
 	if ctx == egl.NO_CONTEXT {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "eglCreateContext failed"
 	}
 	ww.egl_context = ctx
 	if !egl.MakeCurrent(edpy, esurf, esurf, ctx) {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "eglMakeCurrent failed"
 	}
 	egl.SwapInterval(edpy, 0)
@@ -1476,7 +1493,8 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 
 	// Roundtrip delivers the initial configure, which may resize the window.
 	if wl_display_roundtrip(dpy) < 0 {
-		wl_teardown(ww)
+		wl_destroy(ww)
+		w.wl = nil
 		return "Wayland configure failed"
 	}
 	drain_stage(w)
