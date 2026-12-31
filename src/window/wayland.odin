@@ -837,27 +837,29 @@ keyboard_key :: proc "c" (data: rawptr, kb: rawptr, serial: u32, time: u32, key:
 	if ww.xkb_state == nil {
 		return
 	}
+	// Wayland delivers evdev key codes; xkbcommon key codes are evdev + 8.
+	xkb_key := key + 8
 	if state == 1 {
 		// Read the keysym and text before updating the key state so the
 		// event itself does not change the result.
-		sym := xkb_state_key_get_one_sym(ww.xkb_state, key)
+		sym := xkb_state_key_get_one_sym(ww.xkb_state, xkb_key)
 		info := Key_Info{
 			keysym  = u64(sym),
-			keycode = key + 8,
+			keycode = xkb_key,
 			mods    = ww.mods,
 			pressed = true,
 		}
-		n := xkb_state_key_get_utf8(ww.xkb_state, key, &info.text[0], uint(len(info.text)))
+		n := xkb_state_key_get_utf8(ww.xkb_state, xkb_key, &info.text[0], uint(len(info.text)))
 		if n > 0 {
 			info.text_len = min(int(n), len(info.text))
 		}
-		xkb_state_update_key(ww.xkb_state, key, XKB_KEY_DOWN)
+		xkb_state_update_key(ww.xkb_state, xkb_key, XKB_KEY_DOWN)
 		ww.mods = mods_from_xkb(ww.xkb_state)
 		stage_event(ww, Event{kind = .Key, key = info, mods = info.mods})
 	} else {
-		xkb_state_update_key(ww.xkb_state, key, XKB_KEY_UP)
+		xkb_state_update_key(ww.xkb_state, xkb_key, XKB_KEY_UP)
 		ww.mods = mods_from_xkb(ww.xkb_state)
-		info := Key_Info{keycode = key + 8, mods = ww.mods, pressed = false}
+		info := Key_Info{keycode = xkb_key, mods = ww.mods, pressed = false}
 		stage_event(ww, Event{kind = .Key, key = info, mods = info.mods})
 	}
 }
