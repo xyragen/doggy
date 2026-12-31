@@ -82,8 +82,19 @@ App :: struct {
 	origin_y: f32,
 
 	// Daemon session state, active after a successful detach.
-	daemon_fd:   i32,
+	daemon_fd:     i32,
 	daemon_active: bool,
+
+	// Render scheduling and input state.
+	dirty:            bool,
+	focused:          bool,
+	blink_on:         bool,
+	last_blink:       f64,
+	sync_since:       f64,
+	click_count:      int,
+	last_click_ms:    f64,
+	last_click_line:  int,
+	last_click_col:   int,
 }
 
 now_seconds :: proc() -> f64 {
@@ -239,7 +250,13 @@ apply_config :: proc(a: ^App, next: cfg.Config) {
 			push_diag_str(a, "font reload failed; keeping previous font")
 		}
 	}
+	for kb in old.keybinds {
+		if kb.callback_ref >= 0 {
+			lua.lua_unref(&a.lu, kb.callback_ref)
+		}
+	}
 	cfg.config_destroy(&old)
+	a.dirty = true
 }
 
 // rebuild_fonts recreates the font, glyph atlas, and GL renderer after a
@@ -270,18 +287,29 @@ rebuild_fonts :: proc(a: ^App) -> bool {
 	return true
 }
 
-// app_pty_write sends bytes to the child PTY, retrying on partial writes.
+// app_pty_write sends bytes to the child PTY, retrying on partial writes and
+// waiting briefly for room when the non blocking master is full.
 app_pty_write :: proc(a: ^App, data: []u8) {
 	if !a.pty_open || len(data) == 0 {
 		return
 	}
 	off := 0
+	waits := 0
 	for off < len(data) {
 		n := pty.write(&a.child, data[off:])
-		if n <= 0 {
-			break
+		if n > 0 {
+			off += n
+			waits = 0
+			continue
 		}
-		off += n
+		if n < 0 && sys.errno_value() == sys.EAGAIN && waits < 100 {
+			pfd: [1]sys.Pollfd
+			pfd[0] = sys.Pollfd{fd = a.child.master, events = sys.POLLOUT}
+			sys.poll(&pfd[0], 1, 20)
+			waits += 1
+			continue
+		}
+		break
 	}
 }
 
@@ -319,6 +347,31 @@ flush_terminal_side_effects :: proc(a: ^App) {
 	}
 }
 
+// handle_pty_output feeds output into the terminal, keeps the scrollback
+// viewport pinned to the same content while history grows, refreshes search
+// marks, and forwards terminal side effects.
+handle_pty_output :: proc(a: ^App, data: []u8) {
+	was_alt := a.term.using_alt
+	before_pushed := a.term.primary.sb_pushed
+	vt.terminal_feed(&a.term, data)
+	if !was_alt && !a.term.using_alt && a.view_offset > 0 {
+		after_pushed := a.term.primary.sb_pushed
+		if after_pushed > before_pushed {
+			delta := int(after_pushed - before_pushed)
+			a.view_offset = min(a.view_offset + delta, a.term.primary.sb_count)
+			if a.sel_active {
+				a.sel_anchor_line += delta
+				a.sel_end_line += delta
+			}
+		}
+	}
+	flush_terminal_side_effects(a)
+	if a.search_open && a.search_len > 0 {
+		refresh_search(a)
+	}
+	a.dirty = true
+}
+
 // pump_pty reads all available child output, feeds the terminal parser, and
 // handles EOF when the shell exits.
 pump_pty :: proc(a: ^App) {
@@ -329,8 +382,7 @@ pump_pty :: proc(a: ^App) {
 	for {
 		n, eof := pty.read(&a.child, buf[:])
 		if n > 0 {
-			vt.terminal_feed(&a.term, buf[:n])
-			flush_terminal_side_effects(a)
+			handle_pty_output(a, buf[:n])
 			continue
 		}
 		if eof {
@@ -372,6 +424,7 @@ app_resize :: proc(a: ^App, width, height: i32) {
 	if a.search_open {
 		run_search(a)
 	}
+	a.dirty = true
 }
 
 // handle_window_event dispatches one translated X11 event.
@@ -398,15 +451,21 @@ handle_window_event :: proc(a: ^App, ev: ^window.Event) {
 	case .Clipboard:
 		handle_clipboard(a)
 	case .Focus_In:
+		a.focused = true
+		a.blink_on = true
+		a.last_blink = now_seconds()
 		if a.term.focus_events {
 			send_pty_str(a, "\x1b[I")
 		}
 	case .Focus_Out:
+		a.focused = false
+		a.blink_on = true
 		if a.term.focus_events {
 			send_pty_str(a, "\x1b[O")
 		}
 	case .Expose, .None:
 	}
+	a.dirty = true
 }
 
 send_pty_str :: proc(a: ^App, s: string) {
@@ -418,6 +477,10 @@ main :: proc() {
 	a := new(App)
 	defer free(a)
 	a.running = true
+	a.focused = true
+	a.dirty = true
+	a.blink_on = true
+	a.last_blink = now_seconds()
 	a.diag = make([dynamic]string)
 	a.frame_lines = make([dynamic][]grid.Cell)
 	a.overlay_lines = make([dynamic]render.Overlay_Line)
@@ -554,8 +617,27 @@ main :: proc() {
 		if !a.running {
 			break
 		}
-		render_app(a)
-		window.window_swap(win)
+		frame_now := now_seconds()
+		if a.focused && a.term.cursor_blink && a.term.cursor_visible && frame_now - a.last_blink >= 0.53 {
+			a.blink_on = !a.blink_on
+			a.last_blink = frame_now
+			a.dirty = true
+		}
+		// Honor synchronized output: hold presentation while the child is
+		// between begin and end, with a short safety timeout.
+		if a.term.sync_output {
+			if a.sync_since == 0 {
+				a.sync_since = frame_now
+			}
+		} else {
+			a.sync_since = 0
+		}
+		hold_frame := a.term.sync_output && a.sync_since > 0 && frame_now - a.sync_since < 0.15
+		if a.dirty && !hold_frame {
+			render_app(a)
+			window.window_swap(win)
+			a.dirty = false
+		}
 	}
 
 	window.window_pump(win)
@@ -575,6 +657,11 @@ main :: proc() {
 		sys.close(a.daemon_fd)
 	}
 	window.window_destroy(win)
+	for kb in a.cfg.keybinds {
+		if kb.callback_ref >= 0 {
+			lua.lua_unref(&a.lu, kb.callback_ref)
+		}
+	}
 	cfg.config_destroy(&a.cfg)
 	delete(a.config_path)
 	delete(a.config_source)
