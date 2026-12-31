@@ -58,6 +58,7 @@ daemon_spawn_server :: proc(path: string) {
 
 	pid := sys.fork()
 	if pid == 0 {
+		sys.close_extra_fds()
 		sys.setsid()
 		argv := [5]cstring{local_c, cstring("--socket"), sock_c, cstring("--no-daemonize"), nil}
 		if len(env_path) > 0 {
@@ -162,8 +163,11 @@ daemon_connect_session :: proc(a: ^App, force_new: bool) -> bool {
 	a.sel_active = false
 	a.sel_selecting = false
 	a.confirm_pending = false
+	// Apply restored title and bell state to the fresh window.
+	flush_terminal_side_effects(a)
 	// Keep selection colors from local config but terminal colors come from
 	// the restored session snapshot.
+	a.dirty = true
 	return true
 }
 
@@ -203,8 +207,7 @@ daemon_pump :: proc(a: ^App) {
 	defer delete(payload)
 	switch kind {
 	case daemon.MSG_OUTPUT:
-		vt.terminal_feed(&a.term, payload)
-		flush_terminal_side_effects(a)
+		handle_pty_output(a, payload)
 	case daemon.MSG_CHILD_EXIT:
 		a.running = false
 	case daemon.MSG_ERROR:
