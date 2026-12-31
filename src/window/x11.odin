@@ -13,7 +13,6 @@
 
 package window
 
-import "core:fmt"
 import "core:strings"
 import gl "vendor:OpenGL"
 import xlib "vendor:x11/xlib"
@@ -162,14 +161,18 @@ on_x_error :: proc "c" (dpy: ^xlib.Display, ev: ^xlib.XErrorEvent) -> i32 {
 	return 0
 }
 
-// window_create opens the default X display, creates a window with a GLX
+// x11_create opens the default X display, creates a window with a GLX
 // visual, makes an OpenGL 3.3 core context current, loads the GL entry
-// points, and maps the window. width and height are in pixels.
-window_create :: proc(width, height: i32, title: string) -> (w: ^Window, err: string) {
+// points, sets up XIM when an input method is available, and maps the
+// window. The requested size comes from w.width and w.height. Returns "" on
+// success or an error string.
+x11_create :: proc(w: ^Window, title: string) -> string {
+	width := w.width
+	height := w.height
 	xlib.SetErrorHandler(on_x_error)
 	dpy := xlib.OpenDisplay(nil)
 	if dpy == nil {
-		return nil, "cannot open X display"
+		return "cannot open X display"
 	}
 	screen := xlib.DefaultScreen(dpy)
 	root := xlib.RootWindow(dpy, screen)
@@ -205,7 +208,7 @@ window_create :: proc(width, height: i32, title: string) -> (w: ^Window, err: st
 	}
 	if vi == nil {
 		xlib.CloseDisplay(dpy)
-		return nil, "no GLX visual available"
+		return "no GLX visual available"
 	}
 	colormap := xlib.CreateColormap(dpy, root, vi.visual, .AllocNone)
 	attrs: xlib.XSetWindowAttributes
@@ -220,31 +223,29 @@ window_create :: proc(width, height: i32, title: string) -> (w: ^Window, err: st
 	)
 	if win == 0 {
 		xlib.CloseDisplay(dpy)
-		return nil, "XCreateWindow failed"
+		return "XCreateWindow failed"
 	}
 
-	w = new(Window)
-	w.dpy = dpy
-	w.win = win
-	w.root = root
-	w.visual = vi
-	w.colormap = colormap
-	w.width = max(width, 1)
-	w.height = max(height, 1)
+	xw := new(X11_Window)
+	xw.dpy = dpy
+	xw.win = win
+	xw.root = root
+	xw.visual = vi
+	xw.colormap = colormap
 
-	w.atoms.wm_delete = make_atom(dpy, "WM_DELETE_WINDOW")
-	w.atoms.clipboard = make_atom(dpy, "CLIPBOARD")
-	w.atoms.primary = make_atom(dpy, "PRIMARY")
-	w.atoms.targets = make_atom(dpy, "TARGETS")
-	w.atoms.utf8_string = make_atom(dpy, "UTF8_STRING")
-	w.atoms.text = make_atom(dpy, "TEXT")
-	w.atoms.text_plain = make_atom(dpy, "text/plain")
-	w.atoms.text_plain_utf8 = make_atom(dpy, "text/plain;charset=utf-8")
-	w.atoms.property = make_atom(dpy, "DOGGY_SELECTION")
-	w.atoms.net_wm_name = make_atom(dpy, "_NET_WM_NAME")
-	w.atoms.net_wm_opacity = make_atom(dpy, "_NET_WM_WINDOW_OPACITY")
+	xw.atoms.wm_delete = make_atom(dpy, "WM_DELETE_WINDOW")
+	xw.atoms.clipboard = make_atom(dpy, "CLIPBOARD")
+	xw.atoms.primary = make_atom(dpy, "PRIMARY")
+	xw.atoms.targets = make_atom(dpy, "TARGETS")
+	xw.atoms.utf8_string = make_atom(dpy, "UTF8_STRING")
+	xw.atoms.text = make_atom(dpy, "TEXT")
+	xw.atoms.text_plain = make_atom(dpy, "text/plain")
+	xw.atoms.text_plain_utf8 = make_atom(dpy, "text/plain;charset=utf-8")
+	xw.atoms.property = make_atom(dpy, "DOGGY_SELECTION")
+	xw.atoms.net_wm_name = make_atom(dpy, "_NET_WM_NAME")
+	xw.atoms.net_wm_opacity = make_atom(dpy, "_NET_WM_WINDOW_OPACITY")
 
-	protocols := [1]xlib.Atom{w.atoms.wm_delete}
+	protocols := [1]xlib.Atom{xw.atoms.wm_delete}
 	xlib.SetWMProtocols(dpy, win, &protocols[0], 1)
 	// Window identity for taskbars, tiling rules, and compositors.
 	class_hint := xlib.XClassHint{res_name = "doggy", res_class = "Doggy"}
@@ -257,7 +258,26 @@ window_create :: proc(width, height: i32, title: string) -> (w: ^Window, err: st
 	pid_atom := make_atom(dpy, "_NET_WM_PID")
 	pid_value := u64(sys.getpid())
 	xlib.ChangeProperty(dpy, win, pid_atom, 6, 32, xlib.PropModeReplace, &pid_value, 1)
-	window_set_title(w, title)
+	x11_set_title(xw, title)
+
+	// Input method setup. XIM supplies composed text through
+	// Xutf8LookupString when a locale input method exists; otherwise keys
+	// fall back to plain XLookupString translation.
+	sys.setlocale(sys.LC_ALL, "")
+	xlib.SetLocaleModifiers("")
+	if im := xlib.OpenIM(dpy, nil, nil, nil); im != nil {
+		ic := xlib.CreateIC(
+			im,
+			cstring("inputStyle"), uintptr(xlib.XIMPreeditNothing | xlib.XIMStatusNothing),
+			cstring("clientWindow"), uintptr(win),
+			cstring("focusWindow"), uintptr(win),
+			nil,
+		)
+		if ic != nil {
+			xw.im = im
+			xw.ic = ic
+		}
+	}
 
 	// GLX context: try a 3.3 core profile through the ARB entry point, then
 	// fall back to a legacy GLX context.
@@ -279,32 +299,47 @@ window_create :: proc(width, height: i32, title: string) -> (w: ^Window, err: st
 		ctx = glXCreateContext(rawptr(dpy), vi, nil, true)
 	}
 	if ctx == nil {
+		if xw.ic != nil {
+			destroy_ic(xw.ic)
+		}
+		if xw.im != nil {
+			close_im(xw.im)
+		}
 		xlib.DestroyWindow(dpy, win)
 		xlib.CloseDisplay(dpy)
-		return nil, "cannot create GLX context"
+		free(xw)
+		return "cannot create GLX context"
 	}
-	w.gl_ctx = ctx
+	xw.gl_ctx = ctx
 	if !glXMakeCurrent(rawptr(dpy), xlib.XID(win), ctx) {
+		if xw.ic != nil {
+			destroy_ic(xw.ic)
+		}
+		if xw.im != nil {
+			close_im(xw.im)
+		}
 		xlib.DestroyWindow(dpy, win)
 		xlib.CloseDisplay(dpy)
-		return nil, "glXMakeCurrent failed"
+		free(xw)
+		return "glXMakeCurrent failed"
 	}
 	gl.load_up_to(3, 3, gl_proc_loader)
 	set_swap_interval(rawptr(dpy), xlib.XID(win), 0)
-	w.gl_ok = true
+	xw.gl_ok = true
 
+	w.x11 = xw
 	xlib.MapWindow(dpy, win)
 	xlib.Flush(dpy)
-	return w, ""
+	return ""
 }
 
-// window_fd returns the X connection descriptor for poll().
-window_fd :: proc(w: ^Window) -> i32 {
+// x11_fd returns the X connection descriptor for poll().
+x11_fd :: proc(w: ^X11_Window) -> i32 {
 	return xlib.ConnectionNumber(w.dpy)
 }
 
-// window_set_title updates WM_NAME and the UTF-8 _NET_WM_NAME property.
-window_set_title :: proc(w: ^Window, title: string) {
+// x11_set_title updates WM_NAME and the UTF-8 _NET_WM_NAME property.
+x11_set_title :: proc(w: ^X11_Window, title: string) {
 	if w == nil || w.dpy == nil {
 		return
 	}
@@ -324,10 +359,10 @@ window_set_title :: proc(w: ^Window, title: string) {
 	xlib.Flush(w.dpy)
 }
 
-// window_set_opacity applies an opacity value in [0, 1] using the EWMH
+// x11_set_opacity applies an opacity value in [0, 1] using the EWMH
 // _NET_WM_WINDOW_OPACITY property. Compositors that ignore it show the
 // window opaque.
-window_set_opacity :: proc(w: ^Window, opacity: f32) {
+x11_set_opacity :: proc(w: ^X11_Window, opacity: f32) {
 	if w == nil || w.dpy == nil {
 		return
 	}
@@ -339,8 +374,8 @@ window_set_opacity :: proc(w: ^Window, opacity: f32) {
 	xlib.Flush(w.dpy)
 }
 
-// window_resize asks the window manager to resize the window.
-window_resize_request :: proc(w: ^Window, width, height: i32) {
+// x11_resize_request asks the window manager to resize the window.
+x11_resize_request :: proc(w: ^X11_Window, width, height: i32) {
 	if w == nil || w.dpy == nil {
 		return
 	}
@@ -348,8 +383,8 @@ window_resize_request :: proc(w: ^Window, width, height: i32) {
 	xlib.Flush(w.dpy)
 }
 
-// window_swap presents the current GL framebuffer.
-window_swap :: proc(w: ^Window) {
+// x11_swap presents the current GL framebuffer.
+x11_swap :: proc(w: ^X11_Window) {
 	if w == nil || w.gl_ctx == nil {
 		return
 	}
@@ -395,15 +430,26 @@ encode_utf8 :: proc(out: []u8, count: ^int, cp: u32) {
 	}
 }
 
-// translate_key builds a Key_Info from an X key event. Printable text comes
-// from XLookupString (Latin-1 promoted to UTF-8); Unicode keysyms in the
-// 0x01000000 range are converted directly.
+// translate_key builds a Key_Info from an X key event. With an XIM input
+// context, composed text comes from Xutf8LookupString as ready UTF-8; without
+// one, XLookupString provides Latin-1 text that is promoted to UTF-8.
+// Unicode keysyms in the 0x01000000 range are converted directly.
 @(private = "file")
-translate_key :: proc(ev: ^xlib.XKeyEvent, pressed: bool) -> Key_Info {
+translate_key :: proc(w: ^X11_Window, ev: ^xlib.XKeyEvent, pressed: bool) -> Key_Info {
 	ks: xlib.KeySym
-	status: xlib.XComposeStatus
-	tmp: [32]u8
-	n := xlib.LookupString(ev, &tmp[0], i32(len(tmp)), &ks, &status)
+	tmp: [64]u8
+	n: i32
+	utf8_text := w != nil && w.ic != nil
+	if utf8_text {
+		status: xlib.LookupStringStatus
+		n = xlib.Xutf8LookupString(w.ic, ev, cast(cstring)&tmp[0], i32(len(tmp)), &ks, &status)
+		if n < 0 {
+			n = 0
+		}
+	} else {
+		status: xlib.XComposeStatus
+		n = xlib.LookupString(ev, &tmp[0], i32(len(tmp)), &ks, &status)
+	}
 	info := Key_Info{
 		keysym   = u64(ks),
 		keycode  = ev.keycode,
@@ -415,15 +461,24 @@ translate_key :: proc(ev: ^xlib.XKeyEvent, pressed: bool) -> Key_Info {
 		cp := u32(ksv - 0x01000000)
 		encode_utf8(info.text[:], &info.text_len, cp)
 	} else if n > 0 {
-		for i in 0 ..< int(n) {
-			b := tmp[i]
-			if b < 0x80 {
+		if utf8_text {
+			for i in 0 ..< int(n) {
 				if info.text_len < len(info.text) {
-					info.text[info.text_len] = b
+					info.text[info.text_len] = tmp[i]
 					info.text_len += 1
 				}
-			} else {
-				encode_utf8(info.text[:], &info.text_len, u32(b))
+			}
+		} else {
+			for i in 0 ..< int(n) {
+				b := tmp[i]
+				if b < 0x80 {
+					if info.text_len < len(info.text) {
+						info.text[info.text_len] = b
+						info.text_len += 1
+					}
+				} else {
+					encode_utf8(info.text[:], &info.text_len, u32(b))
+				}
 			}
 		}
 	} else if ksv >= 0x20 && ksv < 0x80 {
@@ -434,9 +489,9 @@ translate_key :: proc(ev: ^xlib.XKeyEvent, pressed: bool) -> Key_Info {
 
 // ------------------------------------------------------------ clipboard
 
-// window_set_clipboard takes ownership of CLIPBOARD (primary=false) or
+// x11_set_clipboard takes ownership of CLIPBOARD (primary=false) or
 // PRIMARY (primary=true) and stores a copy of data to serve to requestors.
-window_set_clipboard :: proc(w: ^Window, data: []u8, primary: bool) {
+x11_set_clipboard :: proc(w: ^X11_Window, data: []u8, primary: bool) {
 	if w == nil || w.dpy == nil {
 		return
 	}
@@ -450,9 +505,9 @@ window_set_clipboard :: proc(w: ^Window, data: []u8, primary: bool) {
 	xlib.Flush(w.dpy)
 }
 
-// window_request_clipboard asks the current selection owner for UTF-8 text.
+// x11_request_clipboard asks the current selection owner for UTF-8 text.
 // A Clipboard event arrives later when the data is readable.
-window_request_clipboard :: proc(w: ^Window, primary: bool) {
+x11_request_clipboard :: proc(w: ^X11_Window, primary: bool) {
 	if w == nil || w.dpy == nil {
 		return
 	}
@@ -466,9 +521,9 @@ window_request_clipboard :: proc(w: ^Window, primary: bool) {
 	xlib.Flush(w.dpy)
 }
 
-// window_take_clipboard returns the clipboard bytes received from the last
+// x11_take_clipboard returns the clipboard bytes received from the last
 // request. The slice stays valid until the next request.
-window_take_clipboard :: proc(w: ^Window) -> ([]u8, bool) {
+x11_take_clipboard :: proc(w: ^X11_Window) -> ([]u8, bool) {
 	if w == nil || !w.clipboard_ready {
 		return nil, false
 	}
@@ -477,7 +532,7 @@ window_take_clipboard :: proc(w: ^Window) -> ([]u8, bool) {
 }
 
 @(private = "file")
-handle_selection_request :: proc(w: ^Window, ev: ^xlib.XSelectionRequestEvent) {
+handle_selection_request :: proc(w: ^X11_Window, ev: ^xlib.XSelectionRequestEvent) {
 	property := ev.property
 	if property == 0 {
 		property = ev.target
@@ -524,7 +579,7 @@ handle_selection_request :: proc(w: ^Window, ev: ^xlib.XSelectionRequestEvent) {
 }
 
 @(private = "file")
-handle_selection_notify :: proc(w: ^Window, ev: ^xlib.XSelectionEvent) {
+handle_selection_notify :: proc(w: ^X11_Window, ev: ^xlib.XSelectionEvent) {
 	if !w.clipboard_waiting {
 		return
 	}
@@ -557,22 +612,26 @@ handle_selection_notify :: proc(w: ^Window, ev: ^xlib.XSelectionEvent) {
 
 // ------------------------------------------------------------ event pump
 
-// window_pump drains all pending X events into w.events, updating cached
-// window size and serving clipboard requests internally.
-window_pump :: proc(w: ^Window) {
-	if w == nil || w.dpy == nil {
+// x11_pump drains all pending X events into w.events, updating cached window
+// size and serving clipboard requests internally.
+x11_pump :: proc(w: ^Window) {
+	xw := w.x11
+	if xw == nil || xw.dpy == nil {
 		return
 	}
-	clear(&w.events)
 	ev: xlib.XEvent
-	for xlib.Pending(w.dpy) > 0 {
-		xlib.NextEvent(w.dpy, &ev)
+	for xlib.Pending(xw.dpy) > 0 {
+		xlib.NextEvent(xw.dpy, &ev)
+		// Let the input method consume keys it is composing.
+		if xw.ic != nil && xlib.FilterEvent(&ev, xw.win) != 0 {
+			continue
+		}
 		#partial switch ev.type {
 		case .KeyPress:
-			info := translate_key(&ev.xkey, true)
+			info := translate_key(xw, &ev.xkey, true)
 			append(&w.events, Event{kind = .Key, key = info, mods = info.mods})
 		case .KeyRelease:
-			info := translate_key(&ev.xkey, false)
+			info := translate_key(xw, &ev.xkey, false)
 			append(&w.events, Event{kind = .Key, key = info, mods = info.mods})
 		case .ButtonPress:
 			b := &ev.xbutton
@@ -607,22 +666,28 @@ window_pump :: proc(w: ^Window) {
 				append(&w.events, Event{kind = .Resize, width = c.width, height = c.height})
 			}
 		case .FocusIn:
+			if xw.ic != nil {
+				xlib.SetICFocus(xw.ic)
+			}
 			append(&w.events, Event{kind = .Focus_In})
 		case .FocusOut:
+			if xw.ic != nil {
+				xlib.UnsetICFocus(xw.ic)
+			}
 			append(&w.events, Event{kind = .Focus_Out})
 		case .Expose:
 			append(&w.events, Event{kind = .Expose})
 		case .ClientMessage:
 			c := &ev.xclient
-			if xlib.Atom(c.data.l[0]) == w.atoms.wm_delete {
+			if xlib.Atom(c.data.l[0]) == xw.atoms.wm_delete {
 				w.should_close = true
 				append(&w.events, Event{kind = .Close})
 			}
 		case .SelectionRequest:
-			handle_selection_request(w, &ev.xselectionrequest)
+			handle_selection_request(xw, &ev.xselectionrequest)
 		case .SelectionNotify:
-			handle_selection_notify(w, &ev.xselection)
-			if w.clipboard_ready {
+			handle_selection_notify(xw, &ev.xselection)
+			if xw.clipboard_ready {
 				append(&w.events, Event{kind = .Clipboard})
 			}
 		case .MappingNotify:
@@ -631,10 +696,19 @@ window_pump :: proc(w: ^Window) {
 	}
 }
 
-// window_destroy releases the GLX context, window, and display connection.
-window_destroy :: proc(w: ^Window) {
+// x11_destroy releases the input method context, GLX context, window, and
+// display connection.
+x11_destroy :: proc(w: ^X11_Window) {
 	if w == nil {
 		return
+	}
+	if w.ic != nil {
+		destroy_ic(w.ic)
+		w.ic = nil
+	}
+	if w.im != nil {
+		close_im(w.im)
+		w.im = nil
 	}
 	if w.gl_ctx != nil {
 		glXMakeCurrent(rawptr(w.dpy), xlib.XID(0), nil)
@@ -648,16 +722,7 @@ window_destroy :: proc(w: ^Window) {
 		xlib.CloseDisplay(w.dpy)
 		w.dpy = nil
 	}
-	delete(w.events)
 	delete(w.clipboard_out)
 	delete(w.clipboard_in)
 	free(w)
-}
-
-// describe_state returns a short diagnostic string for the window.
-window_describe :: proc(w: ^Window) -> string {
-	if w == nil {
-		return "window(nil)"
-	}
-	return fmt.tprintf("window(%dx%d)", w.width, w.height)
 }
