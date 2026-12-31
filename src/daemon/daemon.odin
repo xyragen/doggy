@@ -446,6 +446,12 @@ handle_new_client :: proc(d: ^Daemon, fd: i32) {
 	s.client_fd = fd
 	s.term.responses_enabled = false
 	vt.terminal_clear_responses(&s.term)
+	if existing {
+		// The new window owns the grid size for the attached session.
+		pty.resize(&s.child, hello.cols, hello.rows, hello.cell_w, hello.cell_h)
+		vt.terminal_resize(&s.term, hello.cols, hello.rows)
+		vt.terminal_set_cell_pixels(&s.term, hello.cell_w, hello.cell_h)
+	}
 
 	snap := vt.snapshot_save(&s.term)
 	out := encode_snapshot_payload(s.id, existing, snap)
@@ -501,8 +507,8 @@ pump_session_pty :: proc(s: ^Session) {
 		}
 		if eof {
 			s.pty_open = false
+			code, _ := pty.reap(&s.child)
 			if s.client_fd >= 0 {
-				code, _ := pty.reap(&s.child)
 				exit_payload := make([dynamic]u8, 0, 4)
 				put_u32(&exit_payload, u32(i32(code)))
 				send_frame(s.client_fd, MSG_CHILD_EXIT, exit_payload[:])
@@ -635,10 +641,17 @@ daemon_run :: proc(socket_path: string) -> (ok: bool, err: string) {
 				}
 			}
 		}
-		// Compact finished sessions.
+		// Compact finished sessions once their child has been reaped.
 		for i := 0; i < len(d.sessions); {
 			s := d.sessions[i]
 			if s != nil && s.dead {
+				if s.child.pid > 0 {
+					_, exited := pty.reap(&s.child)
+					if !exited {
+						i += 1
+						continue
+					}
+				}
 				close_client(s)
 				if s.pty_open {
 					pty.close(&s.child)
