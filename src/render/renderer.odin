@@ -79,6 +79,8 @@ Frame :: struct {
 	marks:         []Mark,
 	current_mark:  int,
 	overlays:      []Overlay_Line,
+	scroll_total:  int,
+	scroll_offset: int,
 }
 
 Row_Glyph :: struct {
@@ -455,6 +457,20 @@ mark_kind :: proc(frame: ^Frame, line: int, x: int) -> int {
 }
 
 @(private = "file")
+dim_toward :: proc(fg, bg: u32) -> u32 {
+	fr := i32((fg >> 16) & 0xFF)
+	fgc := i32((fg >> 8) & 0xFF)
+	fb := i32(fg & 0xFF)
+	br := i32((bg >> 16) & 0xFF)
+	bgc := i32((bg >> 8) & 0xFF)
+	bb := i32(bg & 0xFF)
+	r := u32(fr + (br - fr) * 45 / 100)
+	g := u32(fgc + (bgc - fgc) * 45 / 100)
+	b := u32(fb + (bb - fb) * 45 / 100)
+	return 0xFF000000 | (r << 16) | (g << 8) | b
+}
+
+@(private = "file")
 resolve_fg_bg :: proc(
 	frame: ^Frame,
 	cell: grid.Cell,
@@ -466,6 +482,9 @@ resolve_fg_bg :: proc(
 	bg = cell.bg if cell.bg != 0 else frame.default_bg
 	if (cell.style & grid.ST_INVERT) != 0 {
 		fg, bg = bg, fg
+	}
+	if (cell.style & grid.ST_FAINT) != 0 && (cell.style & grid.ST_BOLD) == 0 {
+		fg = dim_toward(fg, bg)
 	}
 	mk := mark_kind(frame, line, x)
 	if mk > 0 {
@@ -637,6 +656,20 @@ renderer_render :: proc(r: ^Renderer, frame: ^Frame) {
 			}
 			push_quad(r, pos, {g.width, g.height}, color_f4(fg), {g.u0, g.v0, g.u1, g.v1})
 		}
+	}
+
+	// Scrollback indicator: a thin thumb over the right edge while the
+	// viewport is scrolled into history.
+	if frame.scroll_total > 0 && frame.scroll_offset > 0 && frame.rows > 0 {
+		track_x := frame.origin_x + f32(frame.cols) * cw - 3.0
+		track_y := frame.origin_y
+		track_h := f32(frame.rows) * ch
+		view_frac := f32(frame.rows) / f32(frame.scroll_total + frame.rows)
+		thumb_h := max(track_h * view_frac, 24.0)
+		off_frac := clamp(f32(frame.scroll_offset) / f32(frame.scroll_total), 0.0, 1.0)
+		thumb_y := track_y + (track_h - thumb_h) * (1.0 - off_frac)
+		push_quad(r, {track_x - 2.0, track_y}, {7.0, track_h}, {0.0, 0.0, 0.0, 0.22}, solid_uv)
+		push_quad(r, {track_x, thumb_y}, {3.0, thumb_h}, color_f4(frame.cursor_color), solid_uv)
 	}
 
 	// Overlays: UI text boxes drawn above the grid.
