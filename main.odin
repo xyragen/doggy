@@ -290,7 +290,7 @@ app_pty_write :: proc(a: ^App, data: []u8) {
 flush_terminal_side_effects :: proc(a: ^App) {
 	t := &a.term
 	if len(t.responses) > 0 {
-		app_pty_write(a, t.responses[:])
+		send_input(a, t.responses[:])
 		vt.terminal_clear_responses(t)
 	}
 	if data, ok := vt.terminal_take_clipboard(t); ok {
@@ -361,7 +361,9 @@ app_resize :: proc(a: ^App, width, height: i32) {
 	a.cols = cols
 	a.rows = rows
 	vt.terminal_resize(&a.term, cols, rows)
-	if a.pty_open {
+	if a.daemon_active {
+		daemon_send_resize(a, cols, rows, int(a.cell_w), int(a.cell_h))
+	} else if a.pty_open {
 		pty.resize(&a.child, cols, rows, int(a.cell_w), int(a.cell_h))
 	}
 	a.view_offset = 0
@@ -483,17 +485,27 @@ main :: proc() {
 		a.cfg.colors.cursor,
 	)
 
-	shell := sys.get_env("SHELL")
-	if len(shell) == 0 {
-		shell = "/bin/sh"
+	force_new_session := false
+	for arg in os.args {
+		if arg == "--new-session" {
+			force_new_session = true
+		}
 	}
-	argv := []string{shell}
-	child, perr := pty.spawn(pty.Spawn_Options{argv = argv, cols = a.cols, rows = a.rows})
-	if len(perr) > 0 {
-		push_diag_str(a, perr)
+	if a.cfg.daemon.enabled && daemon_connect_session(a, force_new_session) {
+		// Session restored from or created by doggyd.
 	} else {
-		a.child = child
-		a.pty_open = true
+		shell := sys.get_env("SHELL")
+		if len(shell) == 0 {
+			shell = "/bin/sh"
+		}
+		argv := []string{shell}
+		child, perr := pty.spawn(pty.Spawn_Options{argv = argv, cols = a.cols, rows = a.rows})
+		if len(perr) > 0 {
+			push_diag_str(a, perr)
+		} else {
+			a.child = child
+			a.pty_open = true
+		}
 	}
 
 	lua.lua_emit(&a.lu, "startup", nil)
@@ -517,8 +529,10 @@ main :: proc() {
 			pty_idx = nfds
 			nfds += 1
 		}
+		daemon_idx := -1
 		if a.daemon_active && a.daemon_fd >= 0 {
 			fds[nfds] = sys.Pollfd{fd = a.daemon_fd, events = sys.POLLIN}
+			daemon_idx = nfds
 			nfds += 1
 		}
 
@@ -533,7 +547,7 @@ main :: proc() {
 			if pty_idx >= 0 && fds[pty_idx].revents != 0 {
 				pump_pty(a)
 			}
-			if a.daemon_active && a.daemon_fd >= 0 && fds[nfds - 1].revents != 0 {
+			if daemon_idx >= 0 && fds[daemon_idx].revents != 0 {
 				daemon_pump(a)
 			}
 		}
@@ -556,6 +570,9 @@ main :: proc() {
 	if a.pty_open {
 		pty.terminate(&a.child)
 		pty.close(&a.child)
+	}
+	if a.daemon_active && a.daemon_fd >= 0 {
+		sys.close(a.daemon_fd)
 	}
 	window.window_destroy(win)
 	cfg.config_destroy(&a.cfg)
