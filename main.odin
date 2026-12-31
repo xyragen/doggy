@@ -111,6 +111,7 @@ push_diag_fmt :: proc(a: ^App, format: string, args: ..any) {
 		ordered_remove(&a.diag, 0)
 	}
 	a.diag_until = now_seconds() + 6.0
+	a.dirty = true
 	fmt.eprintln("doggy:", msg)
 }
 
@@ -232,6 +233,10 @@ apply_config :: proc(a: ^App, next: cfg.Config) {
 		a.cfg.colors.cursor,
 	)
 	grid.set_scrollback_cap(&a.term.primary, a.cfg.scrollback.lines)
+	if a.view_offset > a.term.primary.sb_count {
+		a.view_offset = a.term.primary.sb_count
+	}
+	padding_changed := old.window.padding != a.cfg.window.padding
 	a.origin_x = f32(a.cfg.window.padding)
 	a.origin_y = f32(a.cfg.window.padding)
 	if a.win != nil {
@@ -250,6 +255,9 @@ apply_config :: proc(a: ^App, next: cfg.Config) {
 			push_diag_str(a, "font reload failed; keeping previous font")
 		}
 	}
+	if padding_changed && a.win != nil {
+		app_resize(a, a.win.width, a.win.height)
+	}
 	for kb in old.keybinds {
 		if kb.callback_ref >= 0 {
 			lua.lua_unref(&a.lu, kb.callback_ref)
@@ -262,21 +270,32 @@ apply_config :: proc(a: ^App, next: cfg.Config) {
 // rebuild_fonts recreates the font, glyph atlas, and GL renderer after a
 // size or family change, then resizes the window grid to the new metrics.
 rebuild_fonts :: proc(a: ^App) -> bool {
+	new_font: render.Font
+	if ok, err := render.font_init(&new_font, font_spec_for(a)); !ok {
+		push_diag_fmt(a, "font: %s", err)
+		return false
+	}
+	new_atlas: render.Atlas
+	render.atlas_init(&new_atlas, &new_font)
+	new_rend: render.Renderer
+	if ok, err := render.renderer_init(&new_rend, &new_font, &new_atlas); !ok {
+		push_diag_fmt(a, "renderer: %s", err)
+		render.atlas_destroy(&new_atlas)
+		render.font_destroy(&new_font)
+		return false
+	}
 	if a.render_ready {
 		render.renderer_destroy(&a.rend)
 		a.render_ready = false
 	}
 	render.atlas_destroy(&a.atlas)
 	render.font_destroy(&a.font)
-	if ok, err := render.font_init(&a.font, font_spec_for(a)); !ok {
-		push_diag_fmt(a, "font: %s", err)
-		return false
-	}
-	render.atlas_init(&a.atlas, &a.font)
-	if ok, err := render.renderer_init(&a.rend, &a.font, &a.atlas); !ok {
-		push_diag_fmt(a, "renderer: %s", err)
-		return false
-	}
+	a.font = new_font
+	a.atlas = new_atlas
+	a.rend = new_rend
+	a.atlas.font = &a.font
+	a.rend.font = &a.font
+	a.rend.atlas = &a.atlas
 	a.render_ready = true
 	vt.terminal_set_cell_pixels(&a.term, int(a.font.cell_w), int(a.font.cell_h))
 	a.cell_w = a.font.cell_w
@@ -353,16 +372,39 @@ flush_terminal_side_effects :: proc(a: ^App) {
 handle_pty_output :: proc(a: ^App, data: []u8) {
 	was_alt := a.term.using_alt
 	before_pushed := a.term.primary.sb_pushed
+	before_count := a.term.primary.sb_count
 	vt.terminal_feed(&a.term, data)
-	if !was_alt && !a.term.using_alt && a.view_offset > 0 {
+	if !was_alt && a.term.using_alt {
+		// Entering the alternate screen drops primary viewport state.
+		a.view_offset = 0
+		a.sel_active = false
+		a.sel_selecting = false
+	}
+	if !was_alt && !a.term.using_alt {
 		after_pushed := a.term.primary.sb_pushed
 		if after_pushed > before_pushed {
 			delta := int(after_pushed - before_pushed)
-			a.view_offset = min(a.view_offset + delta, a.term.primary.sb_count)
-			if a.sel_active {
-				a.sel_anchor_line += delta
-				a.sel_end_line += delta
+			after_count := a.term.primary.sb_count
+			if a.view_offset > 0 {
+				a.view_offset = min(a.view_offset + delta, after_count)
 			}
+			// When the ring is full, old lines leave and every surviving
+			// combined line index moves down. Keep selection on its text.
+			evicted := before_count + delta - after_count
+			if evicted > 0 && (a.sel_active || a.sel_selecting) {
+				a.sel_anchor_line -= evicted
+				a.sel_end_line -= evicted
+				if a.sel_end_line < 0 {
+					a.sel_active = false
+					a.sel_selecting = false
+				} else {
+					a.sel_anchor_line = max(a.sel_anchor_line, 0)
+					a.sel_end_line = max(a.sel_end_line, 0)
+				}
+			}
+		}
+		if a.view_offset > a.term.primary.sb_count {
+			a.view_offset = a.term.primary.sb_count
 		}
 	}
 	flush_terminal_side_effects(a)
@@ -387,6 +429,8 @@ pump_pty :: proc(a: ^App) {
 		}
 		if eof {
 			a.pty_open = false
+			pty.reap(&a.child)
+			pty.close(&a.child)
 			a.running = false
 			break
 		}
@@ -470,7 +514,7 @@ handle_window_event :: proc(a: ^App, ev: ^window.Event) {
 
 send_pty_str :: proc(a: ^App, s: string) {
 	bytes := transmute([]u8)s
-	app_pty_write(a, bytes)
+	send_input(a, bytes)
 }
 
 main :: proc() {
@@ -618,6 +662,10 @@ main :: proc() {
 			break
 		}
 		frame_now := now_seconds()
+		if a.diag_until > 0 && frame_now >= a.diag_until {
+			a.diag_until = 0
+			a.dirty = true
+		}
 		if a.focused && a.term.cursor_blink && a.term.cursor_visible && frame_now - a.last_blink >= 0.53 {
 			a.blink_on = !a.blink_on
 			a.last_blink = frame_now
