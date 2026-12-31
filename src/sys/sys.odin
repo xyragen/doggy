@@ -56,6 +56,14 @@ TIOCGWINSZ :: uint(0x5413)
 EIO    :: i32(5)
 EAGAIN :: i32(11)
 
+// mmap protection and flags.
+PROT_READ  :: i32(1)
+PROT_WRITE :: i32(2)
+MAP_PRIVATE :: i32(2)
+
+// Locale category for setlocale.
+LC_ALL :: i32(6)
+
 // Signals.
 SIGHUP  :: i32(1)
 SIGINT  :: i32(2)
@@ -90,6 +98,10 @@ foreign libc {
 	setenv :: proc(name, value: cstring, overwrite: i32) -> i32 ---
 	getuid :: proc() -> u32 ---
 	getpid :: proc() -> i32 ---
+	pipe :: proc(fds: ^[2]i32) -> i32 ---
+	mmap :: proc(addr: rawptr, len: uint, prot: i32, flags: i32, fd: i32, offset: i64) -> rawptr ---
+	munmap :: proc(addr: rawptr, len: uint) -> i32 ---
+	setlocale :: proc(category: i32, locale: cstring) -> cstring ---
 	signal :: proc(sig: i32, handler: rawptr) -> rawptr ---
 	unlink :: proc(path: cstring) -> i32 ---
 	chmod :: proc(path: cstring, mode: u32) -> i32 ---

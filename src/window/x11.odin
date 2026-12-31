@@ -1,14 +1,15 @@
 // Copyright (C) 2026 Xyragen
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Native X11 window, GLX OpenGL 3.3 context, input translation, and
-// clipboard selection handling.
+// Native X11 window, GLX OpenGL 3.3 context, input translation, XIM input
+// method support, and clipboard selection handling.
 //
 // The window owns the Xlib display connection, the GLX drawable and context,
-// and the X selections for CLIPBOARD and PRIMARY. Events are translated into
-// a small queue consumed by the main loop; clipboard requests are served
-// internally so the application only receives finished clipboard data.
-// Window opacity uses _NET_WM_WINDOW_OPACITY when a compositor is present.
+// the XIM input context, and the X selections for CLIPBOARD and PRIMARY.
+// Events are translated into a small queue consumed by the main loop;
+// clipboard requests are served internally so the application only receives
+// finished clipboard data. Window opacity uses _NET_WM_WINDOW_OPACITY when a
+// compositor is present.
 
 package window
 
@@ -17,6 +18,15 @@ import "core:strings"
 import gl "vendor:OpenGL"
 import xlib "vendor:x11/xlib"
 import sys "../sys"
+
+foreign import x11_extra "system:X11"
+@(default_calling_convention = "c")
+foreign x11_extra {
+	@(link_name = "XDestroyIC")
+	destroy_ic :: proc(ic: xlib.XIC) ---
+	@(link_name = "XCloseIM")
+	close_im :: proc(im: xlib.XIM) ---
+}
 
 // ------------------------------------------------------------ GLX ABI
 
@@ -87,48 +97,6 @@ set_swap_interval :: proc(dpy: rawptr, drawable: xlib.XID, interval: i32) {
 
 // ------------------------------------------------------------ events
 
-Mods :: struct {
-	ctrl:  bool,
-	shift: bool,
-	alt:   bool,
-	super: bool,
-}
-
-Key_Info :: struct {
-	keysym:   u64,
-	keycode:  u32,
-	text:     [16]u8,
-	text_len: int,
-	mods:     Mods,
-	pressed:  bool,
-}
-
-Event_Kind :: enum u8 {
-	None,
-	Key,
-	Mouse_Down,
-	Mouse_Up,
-	Mouse_Motion,
-	Wheel,
-	Resize,
-	Focus_In,
-	Focus_Out,
-	Close,
-	Clipboard,
-	Expose,
-}
-
-Event :: struct {
-	kind:   Event_Kind,
-	x:      i32,
-	y:      i32,
-	button: i32,
-	mods:   Mods,
-	key:    Key_Info,
-	width:  i32,
-	height: i32,
-}
-
 Atoms :: struct {
 	wm_delete:       xlib.Atom,
 	clipboard:       xlib.Atom,
@@ -143,18 +111,20 @@ Atoms :: struct {
 	net_wm_opacity:  xlib.Atom,
 }
 
-Window :: struct {
-	dpy:     ^xlib.Display,
-	win:     xlib.Window,
-	root:    xlib.Window,
-	visual:  ^xlib.XVisualInfo,
+X11_Window :: struct {
+	dpy:      ^xlib.Display,
+	win:      xlib.Window,
+	root:     xlib.Window,
+	visual:   ^xlib.XVisualInfo,
 	colormap: xlib.Colormap,
-	gl_ctx:  rawptr,
-	width:   i32,
-	height:  i32,
-	gl_ok:   bool,
-	atoms:   Atoms,
-	events:  [dynamic]Event,
+	gl_ctx:   rawptr,
+	gl_ok:    bool,
+	atoms:    Atoms,
+
+	// Input method state. ic is nil when XIM is unavailable and input falls
+	// back to plain XLookupString translation.
+	im: xlib.XIM,
+	ic: xlib.XIC,
 
 	// Clipboard state.
 	clipboard_out:     [dynamic]u8,
@@ -162,8 +132,6 @@ Window :: struct {
 	clipboard_in:      [dynamic]u8,
 	clipboard_ready:   bool,
 	clipboard_waiting: bool,
-
-	should_close: bool,
 }
 
 @(private = "file")

@@ -1,0 +1,287 @@
+// Copyright (C) 2026 Xyragen
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Window frontend shared types and backend dispatch.
+//
+// A window runs on the native Wayland backend when a compositor is reachable,
+// otherwise it falls back to X11 (which also covers XWayland). Set
+// DOGGY_BACKEND=wayland or DOGGY_BACKEND=x11 to force one backend.
+// Backends translate their native events into Event values and share the
+// clipboard and IME entry points below.
+
+package window
+
+import "core:fmt"
+import sys "../sys"
+
+Mods :: struct {
+	ctrl:  bool,
+	shift: bool,
+	alt:   bool,
+	super: bool,
+}
+
+Key_Info :: struct {
+	keysym:   u64,
+	keycode:  u32,
+	text:     [64]u8,
+	text_len: int,
+	mods:     Mods,
+	pressed:  bool,
+}
+
+Event_Kind :: enum u8 {
+	None,
+	Key,
+	Mouse_Down,
+	Mouse_Up,
+	Mouse_Motion,
+	Wheel,
+	Resize,
+	Focus_In,
+	Focus_Out,
+	Close,
+	Clipboard,
+	Expose,
+	Ime_Preedit,
+	Ime_Commit,
+}
+
+Event :: struct {
+	kind:     Event_Kind,
+	x:        i32,
+	y:        i32,
+	button:   i32,
+	mods:     Mods,
+	key:      Key_Info,
+	width:    i32,
+	height:   i32,
+	text:     [256]u8,
+	text_len: int,
+}
+
+Backend :: enum u8 {
+	X11,
+	Wayland,
+}
+
+Window :: struct {
+	backend: Backend,
+	x11:     ^X11_Window,
+	wl:      ^Wayland_Window,
+	width:   i32,
+	height:  i32,
+	events:  [dynamic]Event,
+	should_close: bool,
+}
+
+// window_create opens a window and makes its OpenGL context current. The
+// backend is chosen by DOGGY_BACKEND when set ("wayland" or "x11"); otherwise
+// Wayland is tried first and X11 is the fallback. width and height are the
+// requested size in pixels. Returns the window or an error string.
+window_create :: proc(width, height: i32, title: string) -> (w: ^Window, err: string) {
+	w = new(Window)
+	w.width = max(width, 1)
+	w.height = max(height, 1)
+	w.events = make([dynamic]Event)
+
+	prefer := sys.get_env("DOGGY_BACKEND")
+	wl_err := ""
+	if prefer != "x11" {
+		wl_err = wl_create(w, title)
+		if len(wl_err) == 0 {
+			w.backend = .Wayland
+			return w, ""
+		}
+	}
+	if prefer == "wayland" {
+		delete(w.events)
+		free(w)
+		return nil, wl_err
+	}
+	x11_err := x11_create(w, title)
+	if len(x11_err) == 0 {
+		w.backend = .X11
+		return w, ""
+	}
+	delete(w.events)
+	free(w)
+	if len(wl_err) > 0 {
+		return nil, fmt.aprintf("x11: %s; wayland: %s", x11_err, wl_err)
+	}
+	return nil, x11_err
+}
+
+// window_fd returns the descriptor the main poll loop waits on.
+window_fd :: proc(w: ^Window) -> i32 {
+	if w == nil {
+		return -1
+	}
+	switch w.backend {
+	case .X11:
+		return x11_fd(w.x11)
+	case .Wayland:
+		return wl_fd(w.wl)
+	}
+	return -1
+}
+
+// window_backend returns "wayland" or "x11" for the backend in use.
+window_backend :: proc(w: ^Window) -> string {
+	if w == nil {
+		return ""
+	}
+	switch w.backend {
+	case .Wayland:
+		return "wayland"
+	case .X11:
+		return "x11"
+	}
+	return ""
+}
+
+// window_set_title updates the window title.
+window_set_title :: proc(w: ^Window, title: string) {
+	if w == nil {
+		return
+	}
+	switch w.backend {
+	case .X11:
+		x11_set_title(w.x11, title)
+	case .Wayland:
+		wl_set_title(w.wl, title)
+	}
+}
+
+// window_set_opacity applies opacity in [0, 1]. Only the X11 backend can
+// request compositor opacity; Wayland has no core opacity protocol.
+window_set_opacity :: proc(w: ^Window, opacity: f32) {
+	if w == nil {
+		return
+	}
+	switch w.backend {
+	case .X11:
+		x11_set_opacity(w.x11, opacity)
+	case .Wayland:
+	}
+}
+
+// window_resize_request asks for a new window size in pixels.
+window_resize_request :: proc(w: ^Window, width, height: i32) {
+	if w == nil {
+		return
+	}
+	switch w.backend {
+	case .X11:
+		x11_resize_request(w.x11, width, height)
+	case .Wayland:
+		wl_resize_request(w, width, height)
+	}
+}
+
+// window_swap presents the current GL framebuffer.
+window_swap :: proc(w: ^Window) {
+	if w == nil {
+		return
+	}
+	switch w.backend {
+	case .X11:
+		x11_swap(w.x11)
+	case .Wayland:
+		wl_swap(w)
+	}
+}
+
+// window_set_clipboard stores data for the CLIPBOARD (primary=false) or
+// PRIMARY (primary=true) selection.
+window_set_clipboard :: proc(w: ^Window, data: []u8, primary: bool) {
+	if w == nil {
+		return
+	}
+	switch w.backend {
+	case .X11:
+		x11_set_clipboard(w.x11, data, primary)
+	case .Wayland:
+		wl_set_clipboard(w, data, primary)
+	}
+}
+
+// window_request_clipboard asks the selection owner for text. A Clipboard
+// event arrives on a later pump when the data is readable.
+window_request_clipboard :: proc(w: ^Window, primary: bool) {
+	if w == nil {
+		return
+	}
+	switch w.backend {
+	case .X11:
+		x11_request_clipboard(w.x11, primary)
+	case .Wayland:
+		wl_request_clipboard(w, primary)
+	}
+}
+
+// window_take_clipboard returns bytes received from the last request. The
+// slice stays valid until the next request.
+window_take_clipboard :: proc(w: ^Window) -> ([]u8, bool) {
+	if w == nil {
+		return nil, false
+	}
+	switch w.backend {
+	case .X11:
+		return x11_take_clipboard(w.x11)
+	case .Wayland:
+		return wl_take_clipboard(w)
+	}
+	return nil, false
+}
+
+// window_set_ime_cursor tells the input method where the text cursor is, in
+// window pixels. Used to place candidate windows for the IME.
+window_set_ime_cursor :: proc(w: ^Window, x, y, width, height: i32) {
+	if w == nil {
+		return
+	}
+	switch w.backend {
+	case .X11:
+	case .Wayland:
+		wl_set_ime_cursor(w, x, y, width, height)
+	}
+}
+
+// window_pump drains pending backend events into w.events, updating the
+// cached window size and serving clipboard requests internally.
+window_pump :: proc(w: ^Window) {
+	if w == nil {
+		return
+	}
+	clear(&w.events)
+	switch w.backend {
+	case .X11:
+		x11_pump(w)
+	case .Wayland:
+		wl_pump(w)
+	}
+}
+
+// window_destroy releases the backend window and its resources.
+window_destroy :: proc(w: ^Window) {
+	if w == nil {
+		return
+	}
+	switch w.backend {
+	case .X11:
+		x11_destroy(w.x11)
+	case .Wayland:
+		wl_destroy(w.wl)
+	}
+	delete(w.events)
+	free(w)
+}
+
+// window_describe returns a short diagnostic string for the window.
+window_describe :: proc(w: ^Window) -> string {
+	if w == nil {
+		return "window(nil)"
+	}
+	return fmt.tprintf("window(%s %dx%d)", window_backend(w), w.width, w.height)
+}
