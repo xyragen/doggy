@@ -234,10 +234,24 @@ app_detach :: proc(a: ^App) {
 		push_diag_str(a, "daemon: detach failed")
 		return
 	}
-	kind, reply, ok := daemon.read_frame(a.daemon_fd)
-	delete(reply)
-	if !ok || kind != daemon.MSG_DETACHED {
-		push_diag_str(a, "daemon: detach was not acknowledged")
+	// Output frames may be queued ahead of the detach acknowledgement.
+	for {
+		kind, reply, ok := daemon.read_frame(a.daemon_fd)
+		if !ok {
+			delete(reply)
+			push_diag_str(a, "daemon: detach was not acknowledged")
+			break
+		}
+		if kind == daemon.MSG_DETACHED {
+			delete(reply)
+			break
+		}
+		if kind == daemon.MSG_OUTPUT {
+			handle_pty_output(a, reply)
+		} else if kind == daemon.MSG_ERROR {
+			push_diag_fmt(a, "daemon: %s", string(reply))
+		}
+		delete(reply)
 	}
 	sys.close(a.daemon_fd)
 	a.daemon_fd = -1
