@@ -110,9 +110,11 @@ selection_text :: proc(a: ^App) -> string {
 	out := strings.builder_make()
 	line_b := strings.builder_make()
 	defer strings.builder_destroy(&line_b)
+	prev_wrapped := false
 	for ln in sline ..= eline {
 		line := grid.line_at(g, ln)
 		if line == nil {
+			prev_wrapped = false
 			continue
 		}
 		c0 := scol if ln == sline else 0
@@ -135,12 +137,17 @@ selection_text :: proc(a: ^App) -> string {
 				last_non_space = strings.builder_len(line_b)
 			}
 		}
-		if ln > sline {
+		wrapped := len(line) > 0 && (line[len(line) - 1].flags & grid.FLAG_WRAPPED) != 0
+		if ln > sline && !prev_wrapped {
 			strings.write_byte(&out, '\n')
 		}
-		if last_non_space > 0 {
+		if wrapped {
+			// Soft wrapped rows keep their full width and join the next row.
+			strings.write_bytes(&out, line_b.buf[:])
+		} else if last_non_space > 0 {
 			strings.write_bytes(&out, line_b.buf[:last_non_space])
 		}
+		prev_wrapped = wrapped
 	}
 	return strings.to_string(out)
 }
