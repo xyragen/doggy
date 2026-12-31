@@ -212,7 +212,8 @@ click selects the row. Dragging beyond the top or bottom edge scrolls the
 viewport. Middle click or Shift+Insert pastes PRIMARY; Ctrl+Shift+V pastes
 CLIPBOARD. Ctrl+click opens an `http://` or `https://` URL with `xdg-open`.
 New output arriving while the viewport is scrolled keeps the same history
-lines in view instead of jumping.
+lines in view instead of jumping. A selection stays on its text when old
+history lines are evicted, and copied soft wrapped rows join without a newline.
 
 Ctrl+F opens the search overlay. Typing updates matches immediately, Enter
 and Up/Down move between matches, Escape closes the search and clears marks.
