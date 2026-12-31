@@ -442,6 +442,13 @@ lua_load_config :: proc(lu: ^Lua, path: string, default_socket: string) -> (out:
 	}
 	L := lu.L
 	l.settop(L, 0)
+	// Each load starts from fresh config globals so removing a section from
+	// the file restores its compiled default on reload.
+	clear_tables := [6]cstring{"font", "window", "colors", "scrollback", "keys", "daemon"}
+	for name in clear_tables {
+		l.pushnil(L)
+		l.setglobal(L, name)
+	}
 	cpath := strings.clone_to_cstring(path)
 	defer delete(cpath)
 	if l.L_loadfile(L, cpath) != .OK {
