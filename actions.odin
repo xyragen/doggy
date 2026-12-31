@@ -66,6 +66,7 @@ adjust_font_size :: proc(a: ^App, info: window.Key_Info) {
 spawn_new_window :: proc(a: ^App) {
 	pid := sys.fork()
 	if pid == 0 {
+		sys.close_extra_fds()
 		argv := [3]cstring{cstring("/proc/self/exe"), cstring("--new-session"), nil}
 		sys.execvp(argv[0], &argv[0])
 		sys._exit(127)
@@ -144,6 +145,58 @@ selection_text :: proc(a: ^App) -> string {
 	return strings.to_string(out)
 }
 
+// word_char reports whether a code point belongs to a selectable word.
+ascii_word_char :: proc(cp: u32) -> bool {
+	if cp >= 'a' && cp <= 'z' || cp >= 'A' && cp <= 'Z' || cp >= '0' && cp <= '9' {
+		return true
+	}
+	if cp == '_' || cp == '-' || cp == '.' || cp == '/' || cp == '~' {
+		return true
+	}
+	if cp == 0x3A || cp == '@' || cp == '?' || cp == '&' || cp == '=' || cp == '%' || cp == '#' || cp == '+' {
+		return true
+	}
+	return cp >= 0x80
+}
+
+// select_word_at selects the word that contains (line, col). Non word cells
+// select the single cell under the cursor.
+select_word_at :: proc(a: ^App, line, col: int) {
+	g := vt.terminal_grid(&a.term)
+	row := grid.line_at(g, line)
+	if row == nil {
+		return
+	}
+	c := clamp(col, 0, g.cols - 1)
+	if row[c].width == 0 && c > 0 {
+		c -= 1
+	}
+	start := c
+	end := c + 1
+	if ascii_word_char(row[c].cp) {
+		for start > 0 && ascii_word_char(row[start - 1].cp) {
+			start -= 1
+		}
+		for end < g.cols && ascii_word_char(row[end].cp) {
+			end += 1
+		}
+	}
+	a.sel_anchor_line = line
+	a.sel_anchor_col = start
+	a.sel_end_line = line
+	a.sel_end_col = end
+	a.sel_active = true
+}
+
+// select_line_at selects the full visible row at line.
+select_line_at :: proc(a: ^App, line: int) {
+	a.sel_anchor_line = line
+	a.sel_anchor_col = 0
+	a.sel_end_line = line
+	a.sel_end_col = a.term.cols
+	a.sel_active = true
+}
+
 // ------------------------------------------------------------ search
 
 open_search :: proc(a: ^App) {
@@ -160,6 +213,20 @@ close_search :: proc(a: ^App) {
 }
 
 run_search :: proc(a: ^App) {
+	search_recompute(a, 0, true)
+}
+
+// refresh_search rebuilds matches after new output without moving the
+// viewport or dropping the current match index.
+refresh_search :: proc(a: ^App) {
+	if !a.search_open || a.search_len == 0 {
+		return
+	}
+	search_recompute(a, a.search_current, false)
+}
+
+@(private = "file")
+search_recompute :: proc(a: ^App, keep: int, scroll: bool) {
 	clear(&a.search_matches)
 	clear(&a.marks)
 	a.search_current = 0
@@ -180,7 +247,10 @@ run_search :: proc(a: ^App) {
 		append(&a.marks, render.Mark{line = m.line, start = m.start, end = m.end})
 	}
 	if len(a.search_matches) > 0 {
-		search_scroll_to(a, 0)
+		a.search_current = clamp(keep, 0, len(a.search_matches) - 1)
+		if scroll {
+			search_scroll_to(a, a.search_current)
+		}
 	}
 }
 
@@ -278,6 +348,7 @@ open_url :: proc(url: string) {
 	defer delete(curl)
 	pid := sys.fork()
 	if pid == 0 {
+		sys.close_extra_fds()
 		argv := [2]cstring{curl, nil}
 		sys.execvp("xdg-open", &argv[0])
 		sys._exit(127)
@@ -388,12 +459,14 @@ build_frame :: proc(a: ^App) {
 		selection_bg  = a.cfg.colors.selection_bg,
 		cursor_x      = t.cur_x,
 		cursor_y      = t.cur_y,
-		cursor_visible = t.cursor_visible && a.view_offset == 0 && !t.using_alt || (t.cursor_visible && a.view_offset == 0 && t.using_alt),
+		cursor_visible = t.cursor_visible && a.view_offset == 0 && (a.blink_on || !t.cursor_blink),
 		cursor_style  = t.cursor_style,
 		selection     = sel,
 		marks         = a.marks[:],
 		current_mark  = a.search_current,
 		overlays      = a.overlay_lines[:],
+		scroll_total  = 0 if t.using_alt else g.sb_count,
+		scroll_offset = 0 if t.using_alt else a.view_offset,
 	}
 	a.frame.lines = a.frame_lines
 }
