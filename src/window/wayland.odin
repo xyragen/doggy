@@ -1683,6 +1683,31 @@ wl_teardown :: proc(ww: ^Wayland_Window) {
 	if ww == nil {
 		return
 	}
+	// Tear down EGL while the Wayland surface and wl_egl_window still exist.
+	if ww.egl_context != egl.NO_CONTEXT {
+		egl.MakeCurrent(ww.egl_display, egl.NO_SURFACE, egl.NO_SURFACE, egl.NO_CONTEXT)
+	}
+	if ww.egl_surface != egl.NO_SURFACE {
+		egl.DestroySurface(ww.egl_display, ww.egl_surface)
+		ww.egl_surface = egl.NO_SURFACE
+	}
+	if ww.egl_context != egl.NO_CONTEXT {
+		egl.DestroyContext(ww.egl_display, ww.egl_context)
+		ww.egl_context = egl.NO_CONTEXT
+	}
+	if ww.egl_window != nil {
+		wl_egl_window_destroy(ww.egl_window)
+		ww.egl_window = nil
+	}
+	if ww.egl_display != egl.NO_DISPLAY {
+		egl.Terminate(ww.egl_display)
+		ww.egl_display = egl.NO_DISPLAY
+	}
+	if ww.cursor_theme != nil {
+		wl_cursor_theme_destroy(ww.cursor_theme)
+		ww.cursor_theme = nil
+		ww.cursor = nil
+	}
 	if ww.text_input != nil {
 		zwp_text_input_v3_destroy(ww.text_input)
 		ww.text_input = nil
@@ -1757,32 +1782,6 @@ wl_teardown :: proc(ww: ^Wayland_Window) {
 	}
 	if ww.display != nil {
 		wl_display_flush(ww.display)
-	}
-	if ww.cursor_theme != nil {
-		wl_cursor_theme_destroy(ww.cursor_theme)
-		ww.cursor_theme = nil
-		ww.cursor = nil
-	}
-	if ww.egl_context != egl.NO_CONTEXT {
-		egl.MakeCurrent(ww.egl_display, egl.NO_SURFACE, egl.NO_SURFACE, egl.NO_CONTEXT)
-	}
-	if ww.egl_surface != egl.NO_SURFACE {
-		egl.DestroySurface(ww.egl_display, ww.egl_surface)
-		ww.egl_surface = egl.NO_SURFACE
-	}
-	if ww.egl_context != egl.NO_CONTEXT {
-		egl.DestroyContext(ww.egl_display, ww.egl_context)
-		ww.egl_context = egl.NO_CONTEXT
-	}
-	if ww.egl_window != nil {
-		wl_egl_window_destroy(ww.egl_window)
-		ww.egl_window = nil
-	}
-	if ww.egl_display != egl.NO_DISPLAY {
-		egl.Terminate(ww.egl_display)
-		ww.egl_display = egl.NO_DISPLAY
-	}
-	if ww.display != nil {
 		wl_display_disconnect(ww.display)
 		ww.display = nil
 	}
