@@ -36,6 +36,24 @@ test_lua_log_contains :: proc(needle: string) -> bool {
 	return strings.contains(string(test_lua_log_buf[:]), needle)
 }
 
+@(private = "file")
+test_lua_event_log_buf: [dynamic]u8
+
+@(private = "file")
+test_lua_event_write_cb :: proc(user: rawptr, data: []u8) {
+	_ = user
+	_ = data
+}
+
+@(private = "file")
+test_lua_event_log_cb :: proc(user: rawptr, msg: string) {
+	_ = user
+	for b in transmute([]u8)msg {
+		append(&test_lua_event_log_buf, b)
+	}
+	append(&test_lua_event_log_buf, '\n')
+}
+
 @(test)
 test_lua_config_loading :: proc(t: ^testing.T) {
 	path := "/tmp/doggy_lua_test_config.lua"
@@ -223,6 +241,37 @@ test_lua_reload_clears_removed_sections :: proc(t: ^testing.T) {
 	testing.expect_value(t, out2.font.size, f32(24))
 	testing.expect_value(t, out2.colors.background, u32(0xFF1E1E1E))
 	testing.expect_value(t, out2.window.padding, 8)
+	lua.lua_close(&lu)
+	_ = os.remove(path)
+}
+
+@(test)
+test_lua_reload_resets_event_handlers :: proc(t: ^testing.T) {
+	path := "/tmp/doggy_lua_reload_events.lua"
+	first := "doggy.on(\"startup\", function() doggy.log(\"startup fired\") end)\n"
+	testing.expect(t, os.write_entire_file(path, transmute([]u8)first) == nil, "write first event config")
+	clear(&test_lua_event_log_buf)
+	defer {
+		delete(test_lua_event_log_buf)
+		test_lua_event_log_buf = nil
+	}
+	lu: lua.Lua
+	ok, _ := lua.lua_open(&lu, nil, test_lua_event_write_cb, test_lua_event_log_cb)
+	testing.expect(t, ok, "lua open")
+	out1, ok1, err1 := lua.lua_load_config(&lu, path, "/tmp/default_socket.sock")
+	testing.expect(t, ok1, err1)
+	lua.lua_emit(&lu, "startup", nil)
+	testing.expect(t, strings.contains(string(test_lua_event_log_buf[:]), "startup fired"), "startup handler ran")
+	cfg.config_destroy(&out1)
+
+	clear(&test_lua_event_log_buf)
+	second := "font = { size = 14 }\n"
+	testing.expect(t, os.write_entire_file(path, transmute([]u8)second) == nil, "write second event config")
+	out2, ok2, err2 := lua.lua_load_config(&lu, path, "/tmp/default_socket.sock")
+	defer cfg.config_destroy(&out2)
+	testing.expect(t, ok2, err2)
+	lua.lua_emit(&lu, "startup", nil)
+	testing.expect_value(t, len(test_lua_event_log_buf), 0)
 	lua.lua_close(&lu)
 	_ = os.remove(path)
 }
