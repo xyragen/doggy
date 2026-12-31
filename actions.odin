@@ -66,32 +66,11 @@ adjust_font_size :: proc(a: ^App, info: window.Key_Info) {
 spawn_new_window :: proc(a: ^App) {
 	pid := sys.fork()
 	if pid == 0 {
-		argv := [2]cstring{cstring("/proc/self/exe"), nil}
+		argv := [3]cstring{cstring("/proc/self/exe"), cstring("--new-session"), nil}
 		sys.execvp(argv[0], &argv[0])
 		sys._exit(127)
 	}
 	_ = a
-}
-
-// app_detach is implemented by the daemon client; it replaces this hook once
-// a session socket is available.
-app_detach :: proc(a: ^App) {
-	if !a.cfg.daemon.enabled {
-		push_diag_str(a, "daemon is disabled in config")
-		return
-	}
-	push_diag_str(a, "daemon connection is not ready")
-}
-
-// daemon_pump is implemented by the daemon client.
-daemon_pump :: proc(a: ^App) {
-	_ = a
-}
-
-// daemon_send_input is implemented by the daemon client.
-daemon_send_input :: proc(a: ^App, data: []u8) {
-	_ = a
-	_ = data
 }
 
 // ------------------------------------------------------------ selection
