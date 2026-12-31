@@ -147,15 +147,30 @@ parse_color :: proc(s: string) -> (color: u32, ok: bool) {
 // and "c+shift+ctrl" all become "ctrl+shift+c". Modifier order is ctrl, alt,
 // shift, super; the key is lowercased.
 normalize_combo :: proc(combo: string) -> string {
-	parts := strings.split(combo, "+")
+	trimmed := strings.trim_space(combo)
+	plus_key := false
+	if len(trimmed) >= 2 && trimmed[len(trimmed) - 1] == '+' && trimmed[len(trimmed) - 2] == '+' {
+		plus_key = true
+		trimmed = trimmed[:len(trimmed) - 1]
+	}
+	parts := strings.split(trimmed, "+")
 	defer delete(parts)
 	ctrl, alt, shift, super := false, false, false, false
-	key := ""
+	key_buf: [128]u8
+	key_len := 0
 	for raw in parts {
-		p := strings.to_lower(strings.trim_space(raw))
-		if len(p) == 0 {
+		t := strings.trim_space(raw)
+		if len(t) == 0 || len(t) > len(key_buf) {
 			continue
 		}
+		for i in 0 ..< len(t) {
+			c := t[i]
+			if c >= 'A' && c <= 'Z' {
+				c += 32
+			}
+			key_buf[i] = c
+		}
+		p := string(key_buf[:len(t)])
 		switch p {
 		case "ctrl", "control", "ctl":
 			ctrl = true
@@ -166,17 +181,23 @@ normalize_combo :: proc(combo: string) -> string {
 		case "super", "win", "cmd":
 			super = true
 		case "page_up", "page-up":
-			key = "pageup"
+			key_buf[0] = 'p'; key_buf[1] = 'a'; key_buf[2] = 'g'; key_buf[3] = 'e'
+			key_buf[4] = 'u'; key_buf[5] = 'p'
+			key_len = 6
 		case "page_down", "page-down":
-			key = "pagedown"
+			copy(key_buf[:8], "pagedown")
+			key_len = 8
 		case "enter":
-			key = "return"
+			copy(key_buf[:6], "return")
+			key_len = 6
 		case:
-			key = p
+			key_len = len(t)
 		}
 	}
-	// Single characters are always lowercased; shifted punctuation aliases
-	// are mapped to the base key so ctrl+shift+= and ctrl++ agree.
+	key := string(key_buf[:key_len])
+	if plus_key {
+		key = "equal"
+	}
 	switch key {
 	case "+", "plus":
 		key = "equal"
