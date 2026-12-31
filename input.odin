@@ -456,6 +456,9 @@ handle_key :: proc(a: ^App, ev: ^window.Event) {
 		scroll_view(a, -max(1, a.rows / 2))
 		return
 	}
+	if a.search_open {
+		return
+	}
 
 	if !a.pty_open && !a.daemon_active {
 		return
@@ -541,7 +544,7 @@ send_mouse_report :: proc(a: ^App, cb: int, press: bool, cx, cy: int) {
 		final := 'M' if press else 'm'
 		seq := fmt.aprintf("\x1b[<%d;%d;%d%c", cb, cx, cy, final)
 		defer delete(seq)
-		app_pty_write(a, transmute([]u8)seq)
+		send_input(a, transmute([]u8)seq)
 		return
 	}
 	// Legacy and urxvt protocols encode release as button + 3.
@@ -549,7 +552,7 @@ send_mouse_report :: proc(a: ^App, cb: int, press: bool, cx, cy: int) {
 	if t.mouse_urxvt {
 		seq := fmt.aprintf("\x1b[%d;%d;%dM", code + 32, cx, cy)
 		defer delete(seq)
-		app_pty_write(a, transmute([]u8)seq)
+		send_input(a, transmute([]u8)seq)
 		return
 	}
 	// Legacy X10 encoding: ESC [ M followed by three bytes offset by 32.
@@ -560,7 +563,7 @@ send_mouse_report :: proc(a: ^App, cb: int, press: bool, cx, cy: int) {
 	raw[3] = u8(clamp(code + 32, 0, 255))
 	raw[4] = u8(clamp(cx + 32, 0, 255))
 	raw[5] = u8(clamp(cy + 32, 0, 255))
-	app_pty_write(a, raw[:])
+	send_input(a, raw[:])
 }
 
 @(private = "file")
