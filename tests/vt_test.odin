@@ -45,6 +45,8 @@ test_print_and_wrap :: proc(t: ^testing.T) {
 	testing.expect_value(t, grid.get(&term.primary, 3, 0).cp, u32('d'))
 	testing.expect_value(t, grid.get(&term.primary, 0, 1).cp, u32('e'))
 	testing.expect_value(t, grid.get(&term.primary, 1, 1).cp, u32('f'))
+	testing.expect(t, (grid.get(&term.primary, 3, 0).flags & grid.FLAG_WRAPPED) != 0, "wrapped row is marked")
+	testing.expect(t, (grid.get(&term.primary, 3, 1).flags & grid.FLAG_WRAPPED) == 0, "last row is not marked")
 }
 
 @(test)
