@@ -16,6 +16,7 @@ import "core:fmt"
 import "core:strings"
 import gl "vendor:OpenGL"
 import xlib "vendor:x11/xlib"
+import sys "../sys"
 
 // ------------------------------------------------------------ GLX ABI
 
@@ -59,6 +60,29 @@ foreign gl_lib {
 @(private = "file")
 gl_proc_loader :: proc(p: rawptr, name: cstring) {
 	(cast(^rawptr)p)^ = glXGetProcAddress(name)
+}
+
+// set_swap_interval sets the GLX swap interval. Doggy keeps interval 0 so a
+// hidden or obscured window can never block the event loop inside a buffer
+// swap; redraws are paced by the poll loop and frame dirty tracking instead.
+@(private = "file")
+set_swap_interval :: proc(dpy: rawptr, drawable: xlib.XID, interval: i32) {
+	Swap_Interval_EXT :: #type proc "c" (dpy: rawptr, drawable: xlib.XID, interval: i32)
+	Swap_Interval :: #type proc "c" (interval: i32) -> i32
+	if p := glXGetProcAddress("glXSwapIntervalEXT"); p != nil {
+		f := cast(Swap_Interval_EXT)p
+		f(dpy, drawable, interval)
+		return
+	}
+	if p := glXGetProcAddress("glXSwapIntervalMESA"); p != nil {
+		f := cast(Swap_Interval)p
+		f(interval)
+		return
+	}
+	if p := glXGetProcAddress("glXSwapIntervalSGI"); p != nil {
+		f := cast(Swap_Interval)p
+		f(interval)
+	}
 }
 
 // ------------------------------------------------------------ events
@@ -162,10 +186,19 @@ ev_mask :: proc() -> xlib.EventMask {
 	}
 }
 
+// on_x_error swallows asynchronous X errors such as a clipboard requestor
+// window disappearing before its selection reply is written. The default
+// Xlib handler would terminate the whole terminal.
+@(private = "file")
+on_x_error :: proc "c" (dpy: ^xlib.Display, ev: ^xlib.XErrorEvent) -> i32 {
+	return 0
+}
+
 // window_create opens the default X display, creates a window with a GLX
 // visual, makes an OpenGL 3.3 core context current, loads the GL entry
 // points, and maps the window. width and height are in pixels.
 window_create :: proc(width, height: i32, title: string) -> (w: ^Window, err: string) {
+	xlib.SetErrorHandler(on_x_error)
 	dpy := xlib.OpenDisplay(nil)
 	if dpy == nil {
 		return nil, "cannot open X display"
@@ -245,6 +278,17 @@ window_create :: proc(width, height: i32, title: string) -> (w: ^Window, err: st
 
 	protocols := [1]xlib.Atom{w.atoms.wm_delete}
 	xlib.SetWMProtocols(dpy, win, &protocols[0], 1)
+	// Window identity for taskbars, tiling rules, and compositors.
+	class_hint := xlib.XClassHint{res_name = "doggy", res_class = "Doggy"}
+	xlib.SetClassHint(dpy, win, &class_hint)
+	size_hints := xlib.XSizeHints{}
+	size_hints.flags = {.PMinSize}
+	size_hints.min_width = 160
+	size_hints.min_height = 100
+	xlib.SetWMNormalHints(dpy, win, &size_hints)
+	pid_atom := make_atom(dpy, "_NET_WM_PID")
+	pid_value := u64(sys.getpid())
+	xlib.ChangeProperty(dpy, win, pid_atom, 6, 32, xlib.PropModeReplace, &pid_value, 1)
 	window_set_title(w, title)
 
 	// GLX context: try a 3.3 core profile through the ARB entry point, then
@@ -278,6 +322,7 @@ window_create :: proc(width, height: i32, title: string) -> (w: ^Window, err: st
 		return nil, "glXMakeCurrent failed"
 	}
 	gl.load_up_to(3, 3, gl_proc_loader)
+	set_swap_interval(rawptr(dpy), xlib.XID(win), 0)
 	w.gl_ok = true
 
 	xlib.MapWindow(dpy, win)
