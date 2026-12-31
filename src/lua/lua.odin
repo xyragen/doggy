@@ -19,18 +19,13 @@ import "core:strings"
 import l "vendor:lua/5.4"
 import cfg "../config"
 
-Event_Cb :: struct {
-	event: string,
-	ref:   i32,
-}
-
 Lua :: struct {
-	L:         ^l.State,
-	loaded:    bool,
-	host:      rawptr,
-	write_cb:  proc(user: rawptr, data: []u8),
-	log_cb:    proc(user: rawptr, msg: string),
-	event_cbs: [dynamic]Event_Cb,
+	L:            ^l.State,
+	loaded:       bool,
+	host:         rawptr,
+	write_cb:     proc(user: rawptr, data: []u8),
+	log_cb:       proc(user: rawptr, msg: string),
+	user_context: runtime.Context,
 }
 
 // ------------------------------------------------------------ doggy API
@@ -42,14 +37,17 @@ lu_from_upvalue :: proc "contextless" (L: ^l.State) -> ^Lua {
 
 @(private = "file")
 cf_write :: proc "c" (L: ^l.State) -> c.int {
-	context = runtime.default_context()
 	count: c.size_t
 	s := l.tolstring(L, 1, &count)
 	if s == nil {
 		return 0
 	}
 	lu := lu_from_upvalue(L)
-	if lu != nil && lu.write_cb != nil {
+	if lu == nil {
+		return 0
+	}
+	context = lu.user_context
+	if lu.write_cb != nil {
 		raw := transmute([]u8)string(s)
 		lu.write_cb(lu.host, raw)
 	}
@@ -58,33 +56,20 @@ cf_write :: proc "c" (L: ^l.State) -> c.int {
 
 @(private = "file")
 cf_log :: proc "c" (L: ^l.State) -> c.int {
-	context = runtime.default_context()
 	s := l.tolstring(L, 1, nil)
 	if s == nil {
 		return 0
 	}
 	lu := lu_from_upvalue(L)
+	if lu == nil {
+		return 0
+	}
+	context = lu.user_context
 	msg := string(s)
-	if lu != nil && lu.log_cb != nil {
+	if lu.log_cb != nil {
 		lu.log_cb(lu.host, msg)
 	} else {
 		fmt.eprintln("doggy.log:", msg)
-	}
-	return 0
-}
-
-@(private = "file")
-cf_on :: proc "c" (L: ^l.State) -> c.int {
-	context = runtime.default_context()
-	name := l.tolstring(L, 1, nil)
-	if name == nil || l.type(L, 2) != l.TFUNCTION {
-		return 0
-	}
-	lu := lu_from_upvalue(L)
-	l.pushvalue(L, 2)
-	ref := l.L_ref(L, l.REGISTRYINDEX)
-	if lu != nil {
-		append(&lu.event_cbs, Event_Cb{event = strings.clone(string(name)), ref = ref})
 	}
 	return 0
 }
@@ -99,9 +84,6 @@ register_doggy_table :: proc(lu: ^Lua) {
 	l.pushlightuserdata(L, rawptr(lu))
 	l.pushcclosure(L, cf_log, 1)
 	l.setfield(L, -2, "log")
-	l.pushlightuserdata(L, rawptr(lu))
-	l.pushcclosure(L, cf_on, 1)
-	l.setfield(L, -2, "on")
 	l.setglobal(L, "doggy")
 }
 
@@ -117,7 +99,7 @@ lua_open :: proc(
 	lu.host = host
 	lu.write_cb = write_cb
 	lu.log_cb = log_cb
-	lu.event_cbs = make([dynamic]Event_Cb)
+	lu.user_context = context
 	L := l.L_newstate()
 	if L == nil {
 		return false, "luaL_newstate failed"
@@ -125,6 +107,26 @@ lua_open :: proc(
 	lu.L = L
 	l.L_openlibs(L)
 	register_doggy_table(lu)
+	// doggy.on is implemented in Lua so handlers live in the state and need
+	// no host allocations.
+	on_helper := "doggy._events = {}\n" +
+		"function doggy.on(event, fn)\n" +
+		"  local list = doggy._events[event]\n" +
+		"  if not list then\n" +
+		"    list = {}\n" +
+		"    doggy._events[event] = list\n" +
+		"  end\n" +
+		"  list[#list + 1] = fn\n" +
+		"end\n"
+	helper_c := strings.clone_to_cstring(on_helper)
+	defer delete(helper_c)
+	if l.L_loadstring(L, helper_c) != .OK || l.pcall(L, 0, 0, 0) != 0 {
+		msg := string(l.tostring(L, -1))
+		pop(L, 1)
+		l.close(L)
+		lu.L = nil
+		return false, fmt.aprintf("doggy helper failed: %s", msg)
+	}
 	lu.loaded = true
 	return true, ""
 }
@@ -135,11 +137,6 @@ lua_close :: proc(lu: ^Lua) {
 		return
 	}
 	if lu.L != nil {
-		for cb in lu.event_cbs {
-			l.L_unref(lu.L, l.REGISTRYINDEX, cb.ref)
-			delete(cb.event)
-		}
-		clear(&lu.event_cbs)
 		l.close(lu.L)
 		lu.L = nil
 	}
@@ -362,17 +359,22 @@ load_daemon :: proc(L: ^l.State, out: ^cfg.Config) {
 		return
 	}
 	read_bool(L, -1, "enabled", &out.daemon.enabled, out, "daemon")
-	sock := out.daemon.socket_path
-	sock_copy := sock
-	read_string(L, -1, "socket_path", &sock_copy, out, "daemon")
-	pop(L, 1)
-	if !valid_socket_path(sock_copy) {
-		cfg.config_add_error(out, "daemon.socket_path must be an absolute path under 108 bytes without '..'")
-		delete(sock_copy)
-	} else if sock_copy != sock {
-		delete(out.daemon.socket_path)
-		out.daemon.socket_path = sock_copy
+	t := l.Type(l.getfield(L, -1, "socket_path"))
+	if t == l.TSTRING {
+		s := l.tostring(L, -1)
+		candidate := strings.clone(string(s))
+		if valid_socket_path(candidate) {
+			delete(out.daemon.socket_path)
+			out.daemon.socket_path = candidate
+		} else {
+			cfg.config_add_error(out, "daemon.socket_path must be an absolute path under 108 bytes without '..'")
+			delete(candidate)
+		}
+	} else if t != l.TNIL {
+		cfg.config_add_error(out, "daemon.socket_path must be a string")
 	}
+	pop(L, 1)
+	pop(L, 1)
 }
 
 @(private = "file")
@@ -441,6 +443,7 @@ lua_load_config :: proc(lu: ^Lua, path: string, default_socket: string) -> (out:
 	L := lu.L
 	l.settop(L, 0)
 	cpath := strings.clone_to_cstring(path)
+	defer delete(cpath)
 	if l.L_loadfile(L, cpath) != .OK {
 		msg := string(l.tostring(L, -1))
 		pop(L, 1)
@@ -488,27 +491,40 @@ lua_emit :: proc(lu: ^Lua, event: string, diag_out: ^[dynamic]string) {
 		return
 	}
 	L := lu.L
-	for cb in lu.event_cbs {
-		if cb.event != event {
-			continue
-		}
-		l.rawgeti(L, l.REGISTRYINDEX, l.Integer(cb.ref))
-		if l.type(L, -1) != l.TFUNCTION {
-			pop(L, 1)
-			continue
-		}
-		if l.pcall(L, 0, 0, 0) != 0 {
-			msg := string(l.tostring(L, -1))
-			if diag_out != nil {
-				append(diag_out, fmt.aprintf("lua %s handler: %s", event, msg))
-			} else {
-				fmt.eprintln("lua handler error:", msg)
-			}
-			pop(L, 1)
-		} else {
-			l.settop(L, 0)
-		}
+	l.settop(L, 0)
+	if l.Type(l.getglobal(L, "doggy")) != l.TTABLE {
+		pop(L, 1)
+		return
 	}
+	if l.Type(l.getfield(L, -1, "_events")) != l.TTABLE {
+		pop(L, 2)
+		return
+	}
+	event_c := strings.clone_to_cstring(event)
+	defer delete(event_c)
+	if l.Type(l.getfield(L, -1, event_c)) != l.TTABLE {
+		pop(L, 3)
+		return
+	}
+	// Stack: doggy, _events, handlers list.
+	l.pushnil(L)
+	for l.next(L, -2) != 0 {
+		// key at -2, value at -1
+		if l.type(L, -1) == l.TFUNCTION {
+			l.pushvalue(L, -1)
+			if l.pcall(L, 0, 0, 0) != 0 {
+				msg := string(l.tostring(L, -1))
+				if diag_out != nil {
+					append(diag_out, fmt.aprintf("lua %s handler: %s", event, msg))
+				} else {
+					fmt.eprintln("lua handler error:", msg)
+				}
+				pop(L, 1)
+			}
+		}
+		pop(L, 1)
+	}
+	pop(L, 3)
 }
 
 // lua_unref releases a registry reference, used when a callback binding is
