@@ -623,7 +623,7 @@ x11_pump :: proc(w: ^Window) {
 	for xlib.Pending(xw.dpy) > 0 {
 		xlib.NextEvent(xw.dpy, &ev)
 		// Let the input method consume keys it is composing.
-		if xw.ic != nil && xlib.FilterEvent(&ev, xw.win) != 0 {
+		if xw.ic != nil && xlib.FilterEvent(&ev, xw.win) {
 			continue
 		}
 		#partial switch ev.type {

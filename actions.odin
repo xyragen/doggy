@@ -403,6 +403,12 @@ build_overlays :: proc(a: ^App) {
 	if a.confirm_pending {
 		overlay_add(a, 0, 0, a.cols, 0xFF1E1E1E, 0xFFFFD75F, "Close doggy? Press y to confirm, any other key to cancel")
 	}
+	if a.preedit_active && a.preedit_len > 0 && !a.search_open && a.view_offset == 0 {
+		col := clamp(a.term.cur_x, 0, max(a.cols - 1, 0))
+		row := clamp(a.term.cur_y, 0, max(a.rows - 1, 0))
+		width := max(a.cols - col, 1)
+		overlay_add(a, row, col, width, vt.terminal_fg(&a.term), 0xFF1F3A5F, string(a.preedit[:a.preedit_len]))
+	}
 	now := now_seconds()
 	if now < a.diag_until && len(a.diag) > 0 {
 		msg := a.diag[len(a.diag) - 1]
@@ -482,6 +488,13 @@ render_app :: proc(a: ^App) {
 	build_frame(a)
 	build_overlays(a)
 	a.frame.overlays = a.overlay_lines[:]
+	window.window_set_ime_cursor(
+		a.win,
+		i32(a.origin_x + f32(a.term.cur_x) * a.cell_w),
+		i32(a.origin_y + f32(a.term.cur_y) * a.cell_h),
+		i32(a.cell_w),
+		i32(a.cell_h),
+	)
 	if a.render_ready {
 		render.renderer_render(&a.rend, &a.frame)
 	}

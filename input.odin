@@ -473,6 +473,48 @@ handle_key :: proc(a: ^App, ev: ^window.Event) {
 	}
 }
 
+// handle_ime_commit delivers committed input method text to the child or to
+// the open search overlay, like typed key text.
+handle_ime_commit :: proc(a: ^App, ev: ^window.Event) {
+	if ev.text_len == 0 || a.confirm_pending {
+		return
+	}
+	if a.search_open {
+		added := false
+		for i in 0 ..< ev.text_len {
+			b := ev.text[i]
+			if b >= 0x20 && b < 0x7F && a.search_len < len(a.search_query) {
+				a.search_query[a.search_len] = b
+				a.search_len += 1
+				added = true
+			}
+		}
+		if added {
+			run_search(a)
+		}
+		return
+	}
+	a.preedit_active = false
+	a.preedit_len = 0
+	if !a.pty_open && !a.daemon_active {
+		return
+	}
+	if a.view_offset != 0 {
+		a.view_offset = 0
+	}
+	send_input(a, ev.text[:ev.text_len])
+}
+
+// handle_ime_preedit shows the in progress composition text at the cursor.
+handle_ime_preedit :: proc(a: ^App, ev: ^window.Event) {
+	a.preedit_len = ev.text_len
+	for i in 0 ..< ev.text_len {
+		a.preedit[i] = ev.text[i]
+	}
+	a.preedit_active = a.preedit_len > 0
+	a.dirty = true
+}
+
 // send_input routes bytes either to the local PTY or to the attached daemon
 // session.
 send_input :: proc(a: ^App, data: []u8) {

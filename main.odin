@@ -56,6 +56,9 @@ App :: struct {
 	drag_selection: bool,
 
 	search_open:    bool,
+	preedit:        [256]u8,
+	preedit_len:    int,
+	preedit_active: bool,
 	search_query:   [128]u8,
 	search_len:     int,
 	search_matches: [dynamic]grid.Match,
@@ -494,6 +497,10 @@ handle_window_event :: proc(a: ^App, ev: ^window.Event) {
 		}
 	case .Clipboard:
 		handle_clipboard(a)
+	case .Ime_Commit:
+		handle_ime_commit(a, ev)
+	case .Ime_Preedit:
+		handle_ime_preedit(a, ev)
 	case .Focus_In:
 		a.focused = true
 		a.blink_on = true

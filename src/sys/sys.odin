@@ -170,7 +170,7 @@ get_env :: proc(name: cstring) -> string {
 }
 
 // Write every byte of a buffer to a blocking descriptor.
-write_all :: proc(fd: i32, data: []u8) -> bool {
+write_all :: proc "contextless" (fd: i32, data: []u8) -> bool {
 	off := 0
 	total := uint(len(data))
 	for off < int(total) {
