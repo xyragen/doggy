@@ -11,6 +11,8 @@
 
 package vt
 
+// Note: the transition table is filled by init_parser_tables at package init.
+
 MAX_PARAMS :: 32
 MAX_SUB    :: 8
 MAX_INTER  :: 16
@@ -108,7 +110,7 @@ tables_ready := false
 trans: [State][128]Transition
 
 @(private = "file")
-set_range :: proc(st: State, lo, hi: int, action: Action, next: State) {
+set_range :: proc "contextless" (st: State, lo, hi: int, action: Action, next: State) {
 	for b in lo ..= hi {
 		trans[st][b] = Transition{action, next}
 	}
@@ -118,7 +120,7 @@ set_range :: proc(st: State, lo, hi: int, action: Action, next: State) {
 // match the standard parser table; anything not covered loops in place as a
 // no-op so stray bytes cannot escape the machine.
 @(private = "file")
-build_tables :: proc() {
+build_tables :: proc "contextless" () {
 	for i in 0 ..< int(State.SosPmApcString) + 1 {
 		st := State(i)
 		for b in 0 ..< 128 {
@@ -253,6 +255,13 @@ ensure_tables :: proc() {
 	if !tables_ready {
 		build_tables()
 	}
+}
+
+// Tables are built once during package initialization so concurrent test
+// threads and the main loop always see a complete table.
+@(init)
+init_parser_tables :: proc "contextless" () {
+	build_tables()
 }
 
 // parser_init prepares Parser p to be fed bytes. The parser owns two small
