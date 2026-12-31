@@ -51,6 +51,7 @@ main :: proc() {
 		if pid > 0 {
 			os.exit(0)
 		}
+		sys.close_extra_fds()
 		sys.setsid()
 		sys.signal(1, rawptr(uintptr(1)))
 	}
