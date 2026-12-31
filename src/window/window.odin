@@ -65,6 +65,24 @@ Backend :: enum u8 {
 	Wayland,
 }
 
+Backend_Preference :: enum u8 {
+	Auto,
+	X11,
+	Wayland,
+}
+
+// window_backend_preference maps a DOGGY_BACKEND value to a backend choice.
+// Unknown or empty values select Auto, which tries Wayland and then X11.
+window_backend_preference :: proc(value: string) -> Backend_Preference {
+	if value == "x11" {
+		return .X11
+	}
+	if value == "wayland" {
+		return .Wayland
+	}
+	return .Auto
+}
+
 Window :: struct {
 	backend: Backend,
 	x11:     ^X11_Window,
@@ -85,16 +103,16 @@ window_create :: proc(width, height: i32, title: string) -> (w: ^Window, err: st
 	w.height = max(height, 1)
 	w.events = make([dynamic]Event)
 
-	prefer := sys.get_env("DOGGY_BACKEND")
+	prefer := window_backend_preference(sys.get_env("DOGGY_BACKEND"))
 	wl_err := ""
-	if prefer != "x11" {
+	if prefer != .X11 {
 		wl_err = wl_create(w, title)
 		if len(wl_err) == 0 {
 			w.backend = .Wayland
 			return w, ""
 		}
 	}
-	if prefer == "wayland" {
+	if prefer == .Wayland {
 		delete(w.events)
 		free(w)
 		return nil, wl_err
