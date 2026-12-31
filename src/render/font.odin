@@ -470,6 +470,7 @@ font_destroy :: proc(f: ^Font) {
 // Shaped_Glyph is one glyph produced by HarfBuzz for a text run.
 Shaped_Glyph :: struct {
 	glyph:     u32,
+	cluster:   u32, // index of the source code point in the shaped run
 	x_offset:  f32, // pixels added before the pen advance
 	x_advance: f32, // pen advance in pixels
 }
@@ -515,6 +516,7 @@ font_shape :: proc(f: ^Font, face_idx: u8, cps: []u32, out: ^[dynamic]Shaped_Gly
 	for i in 0 ..< int(count) {
 		append(out, Shaped_Glyph{
 			glyph     = infos[i].codepoint,
+			cluster   = infos[i].cluster,
 			x_offset  = f32(positions[i].x_offset) / 64.0,
 			x_advance = f32(positions[i].x_advance) / 64.0,
 		})
