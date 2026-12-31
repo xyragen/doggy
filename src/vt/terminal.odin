@@ -561,6 +561,15 @@ translate_charset :: proc(t: ^Terminal, cp: u32) -> u32 {
 	return cp
 }
 
+// mark_row_wrapped flags the last cell of a row so copied text can join
+// soft wrapped lines.
+@(private = "file")
+mark_row_wrapped :: proc(g: ^grid.Grid, y: int) {
+	if g.cols > 0 && y >= 0 && y < g.rows {
+		g.cells[y * g.cols + g.cols - 1].flags |= grid.FLAG_WRAPPED
+	}
+}
+
 terminal_print_cp :: proc(t: ^Terminal, cp: u32) {
 	if cp < 0x20 || cp == 0x7F {
 		return
@@ -574,6 +583,7 @@ terminal_print_cp :: proc(t: ^Terminal, cp: u32) {
 
 	if t.wrap_pending {
 		if t.autowrap {
+			mark_row_wrapped(g, t.cur_y)
 			t.cur_x = 0
 			line_feed(t)
 		}
@@ -581,6 +591,7 @@ terminal_print_cp :: proc(t: ^Terminal, cp: u32) {
 	}
 	if w == 2 && t.cur_x + 1 >= t.cols {
 		if t.autowrap {
+			mark_row_wrapped(g, t.cur_y)
 			t.cur_x = 0
 			line_feed(t)
 		} else if t.cols < 2 {
@@ -1894,11 +1905,11 @@ osc_dispatch :: proc(t: ^Terminal, data: []u8) {
 // ---------------------------------------------------------------- DCS
 
 @(private = "file")
-append_hex_bytes :: proc(dst: ^[dynamic]u8, s: []u8) {
+emit_hex_bytes :: proc(t: ^Terminal, s: []u8) {
 	hex := "0123456789abcdef"
 	for b in s {
-		append(dst, hex[b >> 4])
-		append(dst, hex[b & 0xF])
+		pair := [2]u8{hex[b >> 4], hex[b & 0xF]}
+		emit_bytes(t, pair[:])
 	}
 }
 
@@ -1956,13 +1967,13 @@ handle_xtgettcap :: proc(t: ^Terminal, data: []u8) {
 					emit_str(t, "\x1bP")
 					if found {
 						emit_str(t, "1+r")
-						append_hex_bytes(&t.responses, name)
+						emit_hex_bytes(t, name)
 						emit_str(t, "=")
-						append_hex_bytes(&t.responses, transmute([]u8)val)
+						emit_hex_bytes(t, transmute([]u8)val)
 						emit_str(t, "\x1b\\")
 					} else {
 						emit_str(t, "0+r")
-						append_hex_bytes(&t.responses, name)
+						emit_hex_bytes(t, name)
 						emit_str(t, "\x1b\\")
 					}
 				}
