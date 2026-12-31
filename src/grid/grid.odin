@@ -128,28 +128,37 @@ set_scrollback_cap :: proc(g: ^Grid, lines: int) {
 	if cap == g.sb_cap {
 		return
 	}
-	g.sb_cap = cap
 	if cap == 0 {
 		if g.sb_ring != nil {
 			delete(g.sb_ring)
 			g.sb_ring = nil
 		}
+		g.sb_cap = 0
 		g.sb_count = 0
 		g.sb_head = 0
 		return
 	}
 	if g.sb_ring == nil {
+		g.sb_cap = cap
 		return // ring is allocated on the first push
 	}
+	old_cap := g.sb_cap
+	old_head := g.sb_head
+	old_ring := g.sb_ring
+	cols := g.cols
 	keep := min(g.sb_count, cap)
-	new_ring := make([]Cell, cap * g.cols)
+	new_ring := make([]Cell, cap * cols)
 	for i in 0 ..< keep {
 		src_idx := g.sb_count - keep + i // oldest kept line
-		src_line := ring_line_ptr(g, src_idx)
-		copy(new_ring[i * g.cols:(i + 1) * g.cols], src_line)
+		start := (old_head - g.sb_count + src_idx) % old_cap
+		if start < 0 {
+			start += old_cap
+		}
+		copy(new_ring[i * cols:(i + 1) * cols], old_ring[start * cols:(start + 1) * cols])
 	}
-	delete(g.sb_ring)
+	delete(old_ring)
 	g.sb_ring = new_ring
+	g.sb_cap = cap
 	g.sb_count = keep
 	g.sb_head = keep % cap
 }
@@ -388,18 +397,24 @@ resize :: proc(g: ^Grid, new_cols_in, new_rows_in: int) {
 
 	// Rebuild the history ring for the new width, keeping recent lines.
 	if g.sb_ring != nil {
-		new_ring := make([]Cell, g.sb_cap * new_cols)
+		cap := g.sb_cap
+		old_head := g.sb_head
+		new_ring := make([]Cell, cap * new_cols)
 		for i in 0 ..< len(new_ring) {
 			new_ring[i] = DEFAULT_CELL
 		}
 		for i in 0 ..< g.sb_count {
-			line := ring_line_ptr(g, i)
+			start := (old_head - g.sb_count + i) % cap
+			if start < 0 {
+				start += cap
+			}
+			src := g.sb_ring[start * old_cols:start * old_cols + old_cols]
 			keep := min(old_cols, new_cols)
-			copy(new_ring[i * new_cols:i * new_cols + keep], line[:keep])
+			copy(new_ring[i * new_cols:i * new_cols + keep], src[:keep])
 		}
 		delete(g.sb_ring)
 		g.sb_ring = new_ring
-		g.sb_head = g.sb_count % g.sb_cap
+		g.sb_head = g.sb_count % cap
 	}
 }
 
