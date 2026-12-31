@@ -137,6 +137,12 @@ active_grid :: proc(t: ^Terminal) -> ^grid.Grid {
 	return &t.primary
 }
 
+// terminal_grid returns the active screen grid (alt while the alternate
+// buffer is active, primary otherwise).
+terminal_grid :: proc(t: ^Terminal) -> ^grid.Grid {
+	return active_grid(t)
+}
+
 @(private = "file")
 blank :: proc(t: ^Terminal) -> grid.Cell {
 	return grid.blank_cell(t.pen_bg)
