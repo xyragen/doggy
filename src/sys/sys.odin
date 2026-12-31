@@ -89,6 +89,7 @@ foreign libc {
 	getenv :: proc(name: cstring) -> cstring ---
 	setenv :: proc(name, value: cstring, overwrite: i32) -> i32 ---
 	getuid :: proc() -> u32 ---
+	getpid :: proc() -> i32 ---
 	signal :: proc(sig: i32, handler: rawptr) -> rawptr ---
 	unlink :: proc(path: cstring) -> i32 ---
 	chmod :: proc(path: cstring, mode: u32) -> i32 ---
@@ -135,6 +136,16 @@ set_winsize :: proc(fd: i32, cols, rows, cell_w, cell_h: int) -> bool {
 		ws_ypixel = u16(clamp(rows * cell_h, 0, 0xFFFF)),
 	}
 	return ioctl(fd, TIOCSWINSZ, &ws) == 0
+}
+
+// Close every descriptor from 3 up to limit. Used in forked children right
+// before exec so sockets, PTY masters, and X connections are not inherited.
+close_extra_fds :: proc(limit := 1024) {
+	fd: i32 = 3
+	for fd < i32(limit) {
+		close(fd)
+		fd += 1
+	}
 }
 
 // Read an environment variable as an Odin string. Returns "" when unset.
