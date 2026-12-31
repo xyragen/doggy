@@ -202,6 +202,28 @@ write_functional :: proc(b: ^strings.Builder, ks: u64, mod: int, app_cursor: boo
 	return false
 }
 
+// decode_first_utf8 returns the first code point of a short UTF-8 buffer.
+@(private = "file")
+decode_first_utf8 :: proc(text: []u8) -> u32 {
+	if len(text) == 0 {
+		return 0
+	}
+	b := text[0]
+	if b < 0x80 {
+		return u32(b)
+	}
+	if (b & 0xE0) == 0xC0 && len(text) >= 2 {
+		return (u32(b & 0x1F) << 6) | u32(text[1] & 0x3F)
+	}
+	if (b & 0xF0) == 0xE0 && len(text) >= 3 {
+		return (u32(b & 0x0F) << 12) | (u32(text[1] & 0x3F) << 6) | u32(text[2] & 0x3F)
+	}
+	if (b & 0xF8) == 0xF0 && len(text) >= 4 {
+		return (u32(b & 0x07) << 18) | (u32(text[1] & 0x3F) << 12) | (u32(text[2] & 0x3F) << 6) | u32(text[3] & 0x3F)
+	}
+	return u32(b)
+}
+
 // encode_key turns a pressed key into the byte sequence expected by the
 // child, honoring cursor key mode, xterm modifiers, and kitty keyboard flags.
 encode_key :: proc(t: ^vt.Terminal, info: window.Key_Info) -> string {
@@ -219,16 +241,24 @@ encode_key :: proc(t: ^vt.Terminal, info: window.Key_Info) -> string {
 		if kitty & 1 != 0 && mod > 1 {
 			fmt.sbprintf(&b, "\x1b[13;%du", mod)
 		} else {
+			if info.mods.alt {
+				strings.write_byte(&b, 0x1B)
+			}
 			strings.write_byte(&b, '\r')
 		}
 		return strings.to_string(b)
 	case 0xFF08:
 		if kitty & 1 != 0 && mod > 1 {
 			fmt.sbprintf(&b, "\x1b[127;%du", mod)
-		} else if info.mods.ctrl {
-			strings.write_byte(&b, 0x08)
 		} else {
-			strings.write_byte(&b, 0x7F)
+			if info.mods.alt {
+				strings.write_byte(&b, 0x1B)
+			}
+			if info.mods.ctrl {
+				strings.write_byte(&b, 0x08)
+			} else {
+				strings.write_byte(&b, 0x7F)
+			}
 		}
 		return strings.to_string(b)
 	case 0xFF09:
@@ -247,21 +277,23 @@ encode_key :: proc(t: ^vt.Terminal, info: window.Key_Info) -> string {
 		if kitty & 1 != 0 {
 			fmt.sbprintf(&b, "\x1b[27;%du", mod)
 		} else {
+			if info.mods.alt {
+				strings.write_byte(&b, 0x1B)
+			}
 			strings.write_byte(&b, 0x1B)
 		}
 		return strings.to_string(b)
 	}
 
-	// Printable and control character path.
+	// Printable and control character path. Control bytes from XLookupString
+	// are mapped back to their keysym so ctrl chords keep their letter.
 	text_arr := info.text
 	text := text_arr[:info.text_len]
 	cp: u32 = 0
-	if len(text) > 0 {
-		if text[0] < 0x80 {
-			cp = u32(text[0])
-		} else if ks >= 0x20 && ks < 0x110000 {
-			cp = u32(ks)
-		}
+	if len(text) > 0 && text[0] >= 0x20 {
+		cp = decode_first_utf8(text)
+	} else if ks >= 0x01000000 && ks <= 0x0110FFFF {
+		cp = u32(ks - 0x01000000)
 	} else if ks >= 0x20 && ks < 0x110000 {
 		cp = u32(ks)
 	}
@@ -512,8 +544,10 @@ send_mouse_report :: proc(a: ^App, cb: int, press: bool, cx, cy: int) {
 		app_pty_write(a, transmute([]u8)seq)
 		return
 	}
+	// Legacy and urxvt protocols encode release as button + 3.
+	code := cb if press else cb + 3
 	if t.mouse_urxvt {
-		seq := fmt.aprintf("\x1b[%d;%d;%dM", cb + 32, cx, cy)
+		seq := fmt.aprintf("\x1b[%d;%d;%dM", code + 32, cx, cy)
 		defer delete(seq)
 		app_pty_write(a, transmute([]u8)seq)
 		return
@@ -523,7 +557,7 @@ send_mouse_report :: proc(a: ^App, cb: int, press: bool, cx, cy: int) {
 	raw[0] = 0x1B
 	raw[1] = '['
 	raw[2] = 'M'
-	raw[3] = u8(clamp(cb + 32, 0, 255))
+	raw[3] = u8(clamp(code + 32, 0, 255))
 	raw[4] = u8(clamp(cx + 32, 0, 255))
 	raw[5] = u8(clamp(cy + 32, 0, 255))
 	app_pty_write(a, raw[:])
@@ -553,6 +587,25 @@ handle_mouse_down :: proc(a: ^App, ev: ^window.Event) {
 				return
 			}
 		}
+		now_ms := now_seconds() * 1000.0
+		if now_ms - a.last_click_ms <= 400.0 && line == a.last_click_line && col == a.last_click_col {
+			a.click_count = (a.click_count % 3) + 1
+		} else {
+			a.click_count = 1
+		}
+		a.last_click_ms = now_ms
+		a.last_click_line = line
+		a.last_click_col = col
+		if a.click_count == 2 {
+			select_word_at(a, line, col)
+			a.sel_selecting = true
+			return
+		}
+		if a.click_count == 3 {
+			select_line_at(a, line)
+			a.sel_selecting = true
+			return
+		}
 		a.sel_anchor_line = line
 		a.sel_anchor_col = col
 		a.sel_end_line = line
@@ -570,19 +623,27 @@ handle_mouse_motion :: proc(a: ^App, ev: ^window.Event) {
 	a.mouse_y = ev.y
 	mods := ev.mods
 	if a.term.mouse_mode != .Off && !mods.shift && a.view_offset == 0 {
-		if a.report_button != 0 && (a.term.mouse_mode == .Button || a.term.mouse_mode == .Any || a.term.mouse_mode == .Normal) {
+		if a.report_button != 0 && (a.term.mouse_mode == .Button || a.term.mouse_mode == .Any) {
 			cb := button_code(a.report_button) + 32 + mod_bits(mods)
 			cx, cy := mouse_cell_coords(a, ev.x, ev.y)
 			send_mouse_report(a, cb, true, cx, cy)
 			return
 		}
-		if a.term.mouse_mode == .Any {
+		if a.term.mouse_mode == .Any && a.report_button == 0 {
 			cx, cy := mouse_cell_coords(a, ev.x, ev.y)
 			send_mouse_report(a, 35 + mod_bits(mods), true, cx, cy)
 			return
 		}
 	}
 	if a.sel_selecting {
+		g := vt.terminal_grid(&a.term)
+		if !a.term.using_alt {
+			if f32(ev.y) < a.origin_y && a.view_offset < g.sb_count {
+				scroll_view(a, 1)
+			} else if f32(ev.y) >= a.origin_y + f32(a.rows) * a.cell_h && a.view_offset > 0 {
+				scroll_view(a, -1)
+			}
+		}
 		col, _, line := cell_from_mouse(a, ev.x, ev.y)
 		end_col := col + 1
 		if line != a.sel_end_line || end_col != a.sel_end_col {
@@ -597,7 +658,7 @@ handle_mouse_motion :: proc(a: ^App, ev: ^window.Event) {
 handle_mouse_up :: proc(a: ^App, ev: ^window.Event) {
 	a.mouse_x = ev.x
 	a.mouse_y = ev.y
-	if a.report_button == ev.button && mouse_report_active(a, ev.mods) {
+	if a.term.mouse_mode != .X10 && a.report_button == ev.button && mouse_report_active(a, ev.mods) {
 		cb := button_code(ev.button) + mod_bits(ev.mods)
 		cx, cy := mouse_cell_coords(a, ev.x, ev.y)
 		send_mouse_report(a, cb, false, cx, cy)
@@ -626,6 +687,20 @@ handle_wheel :: proc(a: ^App, ev: ^window.Event) {
 		cb += mod_bits(ev.mods)
 		cx, cy := mouse_cell_coords(a, ev.x, ev.y)
 		send_mouse_report(a, cb, true, cx, cy)
+		return
+	}
+	if a.term.using_alt && a.term.alt_scroll {
+		seq := "\x1b[A"
+		if a.term.cursor_keys_app {
+			seq = "\x1bOA"
+		}
+		if ev.button != 4 {
+			seq = "\x1b[B"
+			if a.term.cursor_keys_app {
+				seq = "\x1bOB"
+			}
+		}
+		send_input(a, transmute([]u8)seq)
 		return
 	}
 	step := max(int(3.0 * a.cfg.scrollback.multiplier), 1)
