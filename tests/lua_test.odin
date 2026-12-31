@@ -199,3 +199,30 @@ keys = { ["ctrl+k"] = "not_an_action", ["ctrl+j"] = 42, ["ctrl+l"] = "paste" }
 	lua.lua_close(&lu)
 	_ = os.remove(path)
 }
+
+@(test)
+test_lua_reload_clears_removed_sections :: proc(t: ^testing.T) {
+	path := "/tmp/doggy_lua_reload_clear.lua"
+	first := "font = { size = 20 }\ncolors = { background = \"#010203\" }\nwindow = { padding = 20 }\n"
+	testing.expect(t, os.write_entire_file(path, transmute([]u8)first) == nil, "write first config")
+	lu: lua.Lua
+	ok, _ := lua.lua_open(&lu, nil, test_lua_write_cb, test_lua_log_cb)
+	testing.expect(t, ok, "lua open")
+	out1, ok1, err1 := lua.lua_load_config(&lu, path, "/tmp/default_socket.sock")
+	testing.expect(t, ok1, err1)
+	testing.expect_value(t, out1.font.size, f32(20))
+	testing.expect_value(t, out1.colors.background, u32(0xFF010203))
+	testing.expect_value(t, out1.window.padding, 20)
+	cfg.config_destroy(&out1)
+
+	second := "font = { size = 24 }\n"
+	testing.expect(t, os.write_entire_file(path, transmute([]u8)second) == nil, "write second config")
+	out2, ok2, err2 := lua.lua_load_config(&lu, path, "/tmp/default_socket.sock")
+	defer cfg.config_destroy(&out2)
+	testing.expect(t, ok2, err2)
+	testing.expect_value(t, out2.font.size, f32(24))
+	testing.expect_value(t, out2.colors.background, u32(0xFF1E1E1E))
+	testing.expect_value(t, out2.window.padding, 8)
+	lua.lua_close(&lu)
+	_ = os.remove(path)
+}
