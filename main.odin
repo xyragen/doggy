@@ -1,0 +1,586 @@
+// Copyright (C) 2026 Xyragen
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Doggy terminal entry point: sets up configuration, Lua scripting, fonts,
+// the X11/GL window, the headless terminal core, and the PTY child, then
+// runs the poll driven event loop.
+
+package main
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:time"
+import cfg "src/config"
+import grid "src/grid"
+import lua "src/lua"
+import pty "src/pty"
+import render "src/render"
+import sys "src/sys"
+import vt "src/vt"
+import window "src/window"
+
+App :: struct {
+	win:          ^window.Window,
+	cfg:          cfg.Config,
+	lu:           lua.Lua,
+	config_path:  string,
+	config_source: []u8,
+	last_config_check: f64,
+	default_socket: string,
+
+	term:     vt.Terminal,
+	child:    pty.Pty,
+	pty_open: bool,
+
+	rend:         render.Renderer,
+	font:         render.Font,
+	atlas:        render.Atlas,
+	render_ready: bool,
+	zoom:         f32,
+
+	diag:       [dynamic]string,
+	diag_until: f64,
+
+	view_offset:    int,
+	sel_active:     bool,
+	sel_selecting:  bool,
+	sel_anchor_line: int,
+	sel_anchor_col:  int,
+	sel_end_line:   int,
+	sel_end_col:    int,
+
+	mouse_x:       i32,
+	mouse_y:       i32,
+	report_button: i32,
+	drag_selection: bool,
+
+	search_open:    bool,
+	search_query:   [128]u8,
+	search_len:     int,
+	search_matches: [dynamic]grid.Match,
+	search_current: int,
+	marks:          [dynamic]render.Mark,
+
+	confirm_pending: bool,
+	last_title:      [dynamic]u8,
+	last_bell:       u32,
+
+	frame:         render.Frame,
+	frame_lines:   [dynamic][]grid.Cell,
+	overlay_lines: [dynamic]render.Overlay_Line,
+	overlay_bufs:  [dynamic][dynamic]u8,
+
+	clipboard_primary: bool,
+
+	running:  bool,
+	cols:     int,
+	rows:     int,
+	cell_w:   f32,
+	cell_h:   f32,
+	origin_x: f32,
+	origin_y: f32,
+
+	// Daemon session state, active after a successful detach.
+	daemon_fd:   i32,
+	daemon_active: bool,
+}
+
+now_seconds :: proc() -> f64 {
+	return f64(time.now()._nsec) / 1.0e9
+}
+
+// push_diag_fmt records a non fatal diagnostic, prints it to stderr, and
+// schedules the overlay banner.
+push_diag_fmt :: proc(a: ^App, format: string, args: ..any) {
+	msg := fmt.aprintf(format, ..args)
+	append(&a.diag, msg)
+	if len(a.diag) > 6 {
+		delete(a.diag[0])
+		ordered_remove(&a.diag, 0)
+	}
+	a.diag_until = now_seconds() + 6.0
+	fmt.eprintln("doggy:", msg)
+}
+
+push_diag_str :: proc(a: ^App, msg: string) {
+	push_diag_fmt(a, "%s", msg)
+}
+
+resolve_config_path :: proc() -> string {
+	env := sys.get_env("DOGGY_CONFIG")
+	if len(env) > 0 {
+		return strings.clone(env)
+	}
+	for i in 1 ..< len(os.args) - 1 {
+		if os.args[i] == "--config" {
+			return strings.clone(os.args[i + 1])
+		}
+	}
+	xdg := sys.get_env("XDG_CONFIG_HOME")
+	if len(xdg) > 0 {
+		return fmt.aprintf("%s/doggy/init.lua", xdg)
+	}
+	home := sys.get_env("HOME")
+	if len(home) > 0 {
+		return fmt.aprintf("%s/.config/doggy/init.lua", home)
+	}
+	return strings.clone("doggy.lua")
+}
+
+font_spec_for :: proc(a: ^App) -> render.Font_Spec {
+	return render.Font_Spec{
+		family            = a.cfg.font.family,
+		bold_family       = a.cfg.font.bold_family,
+		italic_family     = a.cfg.font.italic_family,
+		px                = max(a.cfg.font.size + a.zoom, 4.0),
+		cell_width_scale  = a.cfg.font.cell_width_scale,
+		cell_height_scale = a.cfg.font.cell_height_scale,
+		ligatures         = a.cfg.font.ligatures,
+	}
+}
+
+lua_write_cb :: proc(user: rawptr, data: []u8) {
+	a := cast(^App)user
+	app_pty_write(a, data)
+}
+
+lua_log_cb :: proc(user: rawptr, msg: string) {
+	a := cast(^App)user
+	push_diag_fmt(a, "lua: %s", msg)
+}
+
+// load_config_at_startup reads the Lua config file when present and builds
+// the initial Config, falling back to compiled defaults on any error.
+load_config_at_startup :: proc(a: ^App) {
+	if len(a.config_path) > 0 {
+		if data, err := os.read_entire_file(a.config_path, context.allocator); err == nil {
+			a.config_source = data
+			out, ok, lerr := lua.lua_load_config(&a.lu, a.config_path, a.default_socket)
+			a.cfg = out
+			if !ok {
+				push_diag_fmt(a, "config: %s", lerr)
+				delete(lerr)
+			}
+			for e in a.cfg.errors {
+				push_diag_fmt(a, "config: %s", e)
+			}
+			return
+		}
+	}
+	a.cfg = cfg.default_config()
+	delete(a.cfg.daemon.socket_path)
+	a.cfg.daemon.socket_path = strings.clone(a.default_socket)
+	delete(a.cfg.loaded_path)
+	a.cfg.loaded_path = strings.clone(a.config_path)
+}
+
+// check_config_reload polls the config file contents and reloads when they
+// change. Missing files are ignored so the running config stays active.
+check_config_reload :: proc(a: ^App) {
+	if len(a.config_path) == 0 {
+		return
+	}
+	data, err := os.read_entire_file(a.config_path, context.allocator)
+	if err != nil {
+		return
+	}
+	if string(data) == string(a.config_source) {
+		delete(data)
+		return
+	}
+	delete(a.config_source)
+	a.config_source = data
+	reload_config(a)
+}
+
+reload_config :: proc(a: ^App) {
+	out, ok, lerr := lua.lua_load_config(&a.lu, a.config_path, a.default_socket)
+	if !ok {
+		push_diag_fmt(a, "config: %s", lerr)
+		delete(lerr)
+	}
+	for e in out.errors {
+		push_diag_fmt(a, "config: %s", e)
+	}
+	apply_config(a, out)
+	lua.lua_emit(&a.lu, "config_reload", nil)
+}
+
+// apply_config swaps in a validated Config and applies live changes: colors,
+// scrollback capacity, window opacity, and font metrics.
+apply_config :: proc(a: ^App, next: cfg.Config) {
+	old := a.cfg
+	a.cfg = next
+
+	vt.terminal_set_palette(&a.term, a.cfg.colors.palette)
+	vt.terminal_set_defaults(
+		&a.term,
+		a.cfg.colors.foreground,
+		a.cfg.colors.background,
+		a.cfg.colors.cursor,
+	)
+	grid.set_scrollback_cap(&a.term.primary, a.cfg.scrollback.lines)
+	a.origin_x = f32(a.cfg.window.padding)
+	a.origin_y = f32(a.cfg.window.padding)
+	if a.win != nil {
+		window.window_set_opacity(a.win, a.cfg.window.opacity)
+	}
+
+	font_changed := old.font.family != a.cfg.font.family ||
+		old.font.bold_family != a.cfg.font.bold_family ||
+		old.font.italic_family != a.cfg.font.italic_family ||
+		old.font.size != a.cfg.font.size ||
+		old.font.ligatures != a.cfg.font.ligatures ||
+		old.font.cell_width_scale != a.cfg.font.cell_width_scale ||
+		old.font.cell_height_scale != a.cfg.font.cell_height_scale
+	if font_changed {
+		if !rebuild_fonts(a) {
+			push_diag_str(a, "font reload failed; keeping previous font")
+		}
+	}
+	cfg.config_destroy(&old)
+}
+
+// rebuild_fonts recreates the font, glyph atlas, and GL renderer after a
+// size or family change, then resizes the window grid to the new metrics.
+rebuild_fonts :: proc(a: ^App) -> bool {
+	if a.render_ready {
+		render.renderer_destroy(&a.rend)
+		a.render_ready = false
+	}
+	render.atlas_destroy(&a.atlas)
+	render.font_destroy(&a.font)
+	if ok, err := render.font_init(&a.font, font_spec_for(a)); !ok {
+		push_diag_fmt(a, "font: %s", err)
+		return false
+	}
+	render.atlas_init(&a.atlas, &a.font)
+	if ok, err := render.renderer_init(&a.rend, &a.font, &a.atlas); !ok {
+		push_diag_fmt(a, "renderer: %s", err)
+		return false
+	}
+	a.render_ready = true
+	vt.terminal_set_cell_pixels(&a.term, int(a.font.cell_w), int(a.font.cell_h))
+	a.cell_w = a.font.cell_w
+	a.cell_h = a.font.cell_h
+	if a.win != nil {
+		app_resize(a, a.win.width, a.win.height)
+	}
+	return true
+}
+
+// app_pty_write sends bytes to the child PTY, retrying on partial writes.
+app_pty_write :: proc(a: ^App, data: []u8) {
+	if !a.pty_open || len(data) == 0 {
+		return
+	}
+	off := 0
+	for off < len(data) {
+		n := pty.write(&a.child, data[off:])
+		if n <= 0 {
+			break
+		}
+		off += n
+	}
+}
+
+// flush_terminal_side_effects forwards terminal replies, clipboard updates,
+// title changes, and bells produced while parsing PTY output.
+flush_terminal_side_effects :: proc(a: ^App) {
+	t := &a.term
+	if len(t.responses) > 0 {
+		app_pty_write(a, t.responses[:])
+		vt.terminal_clear_responses(t)
+	}
+	if data, ok := vt.terminal_take_clipboard(t); ok {
+		window.window_set_clipboard(a.win, data, false)
+	}
+	if a.cfg.window.dynamic_title {
+		if string(t.title[:]) != string(a.last_title[:]) {
+			clear(&a.last_title)
+			for b in t.title {
+				append(&a.last_title, b)
+			}
+			title := "doggy"
+			if len(t.title) > 0 {
+				title = string(t.title[:])
+			}
+			window.window_set_title(a.win, title)
+		}
+	}
+	if t.bell_count != a.last_bell {
+		a.last_bell = t.bell_count
+		lua.lua_emit(&a.lu, "bell", nil)
+	}
+	if t.clipboard_ready {
+		// Host originated OSC 52 data: clear pending marker.
+		vt.terminal_take_clipboard(t)
+	}
+}
+
+// pump_pty reads all available child output, feeds the terminal parser, and
+// handles EOF when the shell exits.
+pump_pty :: proc(a: ^App) {
+	if !a.pty_open {
+		return
+	}
+	buf: [65536]u8
+	for {
+		n, eof := pty.read(&a.child, buf[:])
+		if n > 0 {
+			vt.terminal_feed(&a.term, buf[:n])
+			flush_terminal_side_effects(a)
+			continue
+		}
+		if eof {
+			a.pty_open = false
+			a.running = false
+			break
+		}
+		break
+	}
+}
+
+// app_resize recomputes grid dimensions from the pixel size and current font
+// metrics, resizes the terminal and PTY, and clamps transient state.
+app_resize :: proc(a: ^App, width, height: i32) {
+	if a.cell_w <= 0 || a.cell_h <= 0 {
+		return
+	}
+	pad := f32(a.cfg.window.padding)
+	avail_w := max(f32(width) - pad * 2.0, 1.0)
+	avail_h := max(f32(height) - pad * 2.0, 1.0)
+	cols := max(int(avail_w / a.cell_w), 1)
+	rows := max(int(avail_h / a.cell_h), 1)
+	a.origin_x = pad
+	a.origin_y = pad
+	if cols == a.cols && rows == a.rows {
+		return
+	}
+	a.cols = cols
+	a.rows = rows
+	vt.terminal_resize(&a.term, cols, rows)
+	if a.pty_open {
+		pty.resize(&a.child, cols, rows, int(a.cell_w), int(a.cell_h))
+	}
+	a.view_offset = 0
+	a.sel_active = false
+	a.sel_selecting = false
+	if a.search_open {
+		run_search(a)
+	}
+}
+
+// handle_window_event dispatches one translated X11 event.
+handle_window_event :: proc(a: ^App, ev: ^window.Event) {
+	switch ev.kind {
+	case .Key:
+		handle_key(a, ev)
+	case .Mouse_Down:
+		handle_mouse_down(a, ev)
+	case .Mouse_Up:
+		handle_mouse_up(a, ev)
+	case .Mouse_Motion:
+		handle_mouse_motion(a, ev)
+	case .Wheel:
+		handle_wheel(a, ev)
+	case .Resize:
+		app_resize(a, ev.width, ev.height)
+	case .Close:
+		if a.cfg.window.confirm_close && !a.confirm_pending {
+			a.confirm_pending = true
+		} else {
+			a.running = false
+		}
+	case .Clipboard:
+		handle_clipboard(a)
+	case .Focus_In:
+		if a.term.focus_events {
+			send_pty_str(a, "\x1b[I")
+		}
+	case .Focus_Out:
+		if a.term.focus_events {
+			send_pty_str(a, "\x1b[O")
+		}
+	case .Expose, .None:
+	}
+}
+
+send_pty_str :: proc(a: ^App, s: string) {
+	bytes := transmute([]u8)s
+	app_pty_write(a, bytes)
+}
+
+main :: proc() {
+	a := new(App)
+	defer free(a)
+	a.running = true
+	a.diag = make([dynamic]string)
+	a.frame_lines = make([dynamic][]grid.Cell)
+	a.overlay_lines = make([dynamic]render.Overlay_Line)
+	a.overlay_bufs = make([dynamic][dynamic]u8)
+	a.search_matches = make([dynamic]grid.Match)
+	a.marks = make([dynamic]render.Mark)
+	a.last_title = make([dynamic]u8)
+	a.daemon_fd = -1
+
+	a.default_socket = cfg.default_socket_path(sys.getuid())
+	a.config_path = resolve_config_path()
+
+	if ok, err := lua.lua_open(&a.lu, a, lua_write_cb, lua_log_cb); !ok {
+		fmt.eprintln("doggy: lua init failed:", err)
+		os.exit(1)
+	}
+	load_config_at_startup(a)
+
+	if ok, err := render.font_init(&a.font, font_spec_for(a)); !ok {
+		fmt.eprintln("doggy: font init failed:", err)
+		os.exit(1)
+	}
+	a.cell_w = a.font.cell_w
+	a.cell_h = a.font.cell_h
+	render.atlas_init(&a.atlas, &a.font)
+
+	a.cols = 80
+	a.rows = 24
+	pad := f32(a.cfg.window.padding)
+	win_w := i32(f32(a.cols) * a.cell_w + pad * 2.0 + 0.5)
+	win_h := i32(f32(a.rows) * a.cell_h + pad * 2.0 + 0.5)
+	a.origin_x = pad
+	a.origin_y = pad
+
+	win, werr := window.window_create(win_w, win_h, "doggy")
+	if win == nil {
+		fmt.eprintln("doggy: window failed:", werr)
+		os.exit(1)
+	}
+	a.win = win
+	window.window_set_opacity(win, a.cfg.window.opacity)
+
+	if ok, rerr := render.renderer_init(&a.rend, &a.font, &a.atlas); !ok {
+		fmt.eprintln("doggy: renderer failed:", rerr)
+		os.exit(1)
+	}
+	a.render_ready = true
+
+	vt.terminal_init(
+		&a.term,
+		a.cols,
+		a.rows,
+		a.cfg.scrollback.lines,
+		a.cfg.colors.palette,
+		a.cfg.colors.foreground,
+		a.cfg.colors.background,
+		a.cfg.colors.cursor,
+		int(a.cell_w),
+		int(a.cell_h),
+	)
+	vt.terminal_set_defaults(
+		&a.term,
+		a.cfg.colors.foreground,
+		a.cfg.colors.background,
+		a.cfg.colors.cursor,
+	)
+
+	shell := sys.get_env("SHELL")
+	if len(shell) == 0 {
+		shell = "/bin/sh"
+	}
+	argv := []string{shell}
+	child, perr := pty.spawn(pty.Spawn_Options{argv = argv, cols = a.cols, rows = a.rows})
+	if len(perr) > 0 {
+		push_diag_str(a, perr)
+	} else {
+		a.child = child
+		a.pty_open = true
+	}
+
+	lua.lua_emit(&a.lu, "startup", nil)
+	a.last_config_check = now_seconds()
+
+	for a.running {
+		now := now_seconds()
+		if now - a.last_config_check > 1.0 {
+			a.last_config_check = now
+			check_config_reload(a)
+		}
+
+		wfd := window.window_fd(win)
+		fds: [2]sys.Pollfd
+		nfds := 0
+		fds[nfds] = sys.Pollfd{fd = wfd, events = sys.POLLIN}
+		nfds += 1
+		pty_idx := -1
+		if a.pty_open && !a.daemon_active {
+			fds[nfds] = sys.Pollfd{fd = a.child.master, events = sys.POLLIN}
+			pty_idx = nfds
+			nfds += 1
+		}
+		if a.daemon_active && a.daemon_fd >= 0 {
+			fds[nfds] = sys.Pollfd{fd = a.daemon_fd, events = sys.POLLIN}
+			nfds += 1
+		}
+
+		ready := sys.poll(&fds[0], uint(nfds), 50)
+		if ready > 0 {
+			if fds[0].revents != 0 {
+				window.window_pump(win)
+				for i in 0 ..< len(win.events) {
+					handle_window_event(a, &win.events[i])
+				}
+			}
+			if pty_idx >= 0 && fds[pty_idx].revents != 0 {
+				pump_pty(a)
+			}
+			if a.daemon_active && a.daemon_fd >= 0 && fds[nfds - 1].revents != 0 {
+				daemon_pump(a)
+			}
+		}
+		if !a.running {
+			break
+		}
+		render_app(a)
+		window.window_swap(win)
+	}
+
+	window.window_pump(win)
+	render_clipboard_drain(a)
+
+	if a.render_ready {
+		render.renderer_destroy(&a.rend)
+	}
+	render.atlas_destroy(&a.atlas)
+	render.font_destroy(&a.font)
+	vt.terminal_destroy(&a.term)
+	if a.pty_open {
+		pty.terminate(&a.child)
+		pty.close(&a.child)
+	}
+	window.window_destroy(win)
+	cfg.config_destroy(&a.cfg)
+	delete(a.config_path)
+	delete(a.config_source)
+	delete(a.default_socket)
+	for d in a.diag {
+		delete(d)
+	}
+	delete(a.diag)
+	delete(a.frame_lines)
+	delete(a.overlay_lines)
+	for i in 0 ..< len(a.overlay_bufs) {
+		delete(a.overlay_bufs[i])
+	}
+	delete(a.overlay_bufs)
+	delete(a.search_matches)
+	delete(a.marks)
+	delete(a.last_title)
+	lua.lua_close(&a.lu)
+}
+
+// render_clipboard_drain serves any pending selection requests before exit.
+render_clipboard_drain :: proc(a: ^App) {
+	if a.win != nil {
+		window.window_pump(a.win)
+	}
+}
