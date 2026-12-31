@@ -305,11 +305,14 @@ load_colors :: proc(L: ^l.State, out: ^cfg.Config) {
 			}
 			pop(L, 1)
 		}
-	} else if pt != l.TNIL {
-		cfg.config_add_error(out, "colors.palette must be a table")
-		pop(L, 1)
+		pop(L, 1) // palette table
+	} else {
+		if pt != l.TNIL {
+			cfg.config_add_error(out, "colors.palette must be a table")
+		}
+		pop(L, 1) // palette value or nil
 	}
-	pop(L, 1)
+	pop(L, 1) // colors table
 }
 
 @(private = "file")
@@ -449,6 +452,14 @@ lua_load_config :: proc(lu: ^Lua, path: string, default_socket: string) -> (out:
 		l.pushnil(L)
 		l.setglobal(L, name)
 	}
+	// Drop event handlers registered by the previous config so reloads do
+	// not stack duplicate callbacks.
+	l.getglobal(L, "doggy")
+	if l.type(L, -1) == l.TTABLE {
+		l.newtable(L)
+		l.setfield(L, -2, "_events")
+	}
+	pop(L, 1)
 	cpath := strings.clone_to_cstring(path)
 	defer delete(cpath)
 	if l.L_loadfile(L, cpath) != .OK {
