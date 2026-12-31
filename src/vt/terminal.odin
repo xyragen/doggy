@@ -1341,8 +1341,8 @@ csi_dispatch :: proc(t: ^Terminal, priv: u8, params: []Param, inter: []u8, final
 				row[x] = row[x + n]
 			}
 		}
-		start := min(t.cur_x, t.cols - 1)
-		grid.erase_range(g, t.cur_y, start, t.cols - 1, blank(t))
+		tail_start := max(t.cols - n, t.cur_x)
+		grid.erase_range(g, t.cur_y, tail_start, t.cols - 1, blank(t))
 		t.wrap_pending = false
 	case 'S': // SU
 		n := int(arg(params, 0, 1))
