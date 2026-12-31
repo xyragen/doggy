@@ -12,8 +12,12 @@ repository.
   buffer for scrollback.
 - FreeType and HarfBuzz font loading, dynamic glyph atlas, and a single draw
   call instanced OpenGL 3.3 renderer (`src/render`, `shaders`).
-- Native X11 window with a GLX OpenGL 3.3 context, keyboard and mouse input,
-  and clipboard selections (`src/window`).
+- Native X11 and Wayland window backends (`src/window`). X11 uses GLX with an
+  OpenGL 3.3 context and XIM input methods; Wayland uses xdg-shell, EGL with an
+  OpenGL 3.3 context, xkbcommon key translation, pointer themes, CLIPBOARD via
+  `wl_data_device`, and `zwp_text_input_v3` input methods. The backend is
+  selected automatically with X11 as fallback, or forced with
+  `DOGGY_BACKEND`.
 - UTF-8 text, wide characters, DEC line drawing charset, 256-color and 24-bit
   TrueColor, underline styles, strikethrough and overline.
 - DA1, DA2, and XTGETTCAP replies advertising TrueColor, bracketed paste,
@@ -29,7 +33,7 @@ repository.
 - Blinking cursor driven by a timer, faint text dimming, synchronized output
   frame holding, and event-driven redraws so an idle window uses no CPU.
 - Alternate-screen wheel scrolling with mode 1007 (wheel events become arrow
-  keys) and non-blocking GLX buffer swaps so hidden windows cannot stall the
+  keys) and non-blocking buffer swaps so hidden windows cannot stall the
   event loop.
 - Lua configuration with hot reload, diagnostics overlay, and callback key
   bindings (`src/lua`).
@@ -46,7 +50,8 @@ repository.
 - `src/vt/`: VT500 state machine parser, terminal dispatchers, snapshot.
 - `src/grid/`: cell grid, scroll regions, scrollback ring, search.
 - `src/render/`: font, atlas, renderer.
-- `src/window/`: X11 and GLX bindings for the window.
+- `src/window/`: shared window types and dispatch, X11/GLX backend with
+  XIM, and native Wayland/EGL backend with xkbcommon, clipboard, and IME.
 - `src/config/`: typed configuration with compiled defaults and key combos.
 - `src/lua/`: embedded Lua 5.4 config loader and hooks.
 - `src/daemon/`: Unix socket protocol and session daemon loop.
@@ -57,7 +62,8 @@ repository.
 ## Build
 
 Requirements on Linux: Odin (`dev-2026-12`), C library headers, libutil,
-FreeType, HarfBuzz, fontconfig, X11, GLX/OpenGL, and Lua 5.4 (through
+FreeType, HarfBuzz, fontconfig, X11, GLX/OpenGL, EGL, `libwayland-client`,
+`libwayland-egl`, `libwayland-cursor`, `libxkbcommon`, and Lua 5.4 (through
 `vendor:lua`).
 
 ```sh
@@ -75,7 +81,13 @@ binaries in the same directory so the client can find `doggyd` on demand.
 ./bin/doggy
 ./bin/doggy --config /path/to/init.lua
 ./bin/doggy --new-session      # daemon mode: always create a new session
+DOGGY_BACKEND=x11 ./bin/doggy  # force X11 / XWayland
+DOGGY_BACKEND=wayland ./bin/doggy
 ```
+
+Without `DOGGY_BACKEND`, Doggy tries the native Wayland backend and falls back
+to X11 when no Wayland compositor is reachable. `DOGGY_BACKEND=wayland` fails
+instead of falling back; `DOGGY_BACKEND=x11` skips Wayland entirely.
 
 The config path is chosen in this order: `DOGGY_CONFIG`, `--config`,
 `$XDG_CONFIG_HOME/doggy/init.lua`, `$HOME/.config/doggy/init.lua`.
@@ -118,7 +130,7 @@ the compiled default. Syntax errors fall back to defaults and show a
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `padding` | `8` | Inner padding in pixels, clamped to 0..64 |
-| `opacity` | `1.0` | `_NET_WM_WINDOW_OPACITY` value, clamped to 0..1 |
+| `opacity` | `1.0` | Window opacity, clamped to 0..1; applied through `_NET_WM_WINDOW_OPACITY` on X11 and ignored on Wayland |
 | `decorations` | `true` | Stored preference for window decorations |
 | `confirm_close` | `false` | Ask before closing the window |
 | `dynamic_title` | `true` | Follow the terminal title escape sequences |
@@ -206,17 +218,28 @@ or Shift is held. On the alternate screen with mode 1007 enabled, the wheel
 sends arrow keys instead. While history is active, a thin scrollbar thumb is
 drawn on the right edge.
 
-Mouse selection copies to PRIMARY on release, and Ctrl+Shift+C or Ctrl+Insert
-copies selection text to CLIPBOARD. Double-click selects a word and triple
-click selects the row. Dragging beyond the top or bottom edge scrolls the
-viewport. Middle click or Shift+Insert pastes PRIMARY; Ctrl+Shift+V pastes
-CLIPBOARD. Ctrl+click opens an `http://` or `https://` URL with `xdg-open`.
+Ctrl+Shift+C or Ctrl+Insert copies selection text to CLIPBOARD. On X11, mouse
+selection also copies to PRIMARY on release, and middle click or Shift+Insert
+pastes PRIMARY; the Wayland backend has no PRIMARY selection and only supports
+CLIPBOARD copy and paste. Double-click selects a word and triple click selects
+the row. Dragging beyond the top or bottom edge scrolls the viewport.
+Ctrl+Shift+V pastes CLIPBOARD. Ctrl+click opens an `http://` or `https://` URL
+with `xdg-open`.
 New output arriving while the viewport is scrolled keeps the same history
 lines in view instead of jumping. A selection stays on its text when old
 history lines are evicted, and copied soft wrapped rows join without a newline.
 
 Ctrl+F opens the search overlay. Typing updates matches immediately, Enter
 and Up/Down move between matches, Escape closes the search and clears marks.
+
+Input method composition is supported on both backends. The Wayland backend
+uses `zwp_text_input_manager_v3` / `zwp_text_input_v3`: it enables the input
+method on keyboard focus, reports the text cursor rectangle on every redraw,
+shows preedit text inline at the cursor, and sends committed UTF-8 text to the
+shell or the search overlay. The X11 backend opens an XIM input context with
+`XIMPreeditNothing | XIMStatusNothing` and reads committed UTF-8 text through
+`Xutf8LookupString`, falling back to `XLookupString` when no input method is
+available.
 
 ## Session daemon
 
@@ -248,19 +271,24 @@ odin test tests
 The suite is headless and covers the VT parser state machine, every
 implemented escape sequence, grid operations and scrollback, PTY spawning and
 resize, fonts and shaping, configuration defaults and normalization, Lua
-loading, reload reset, and diagnostics, snapshot save and restore, and
-daemon protocol codecs.
+loading, reload reset, and diagnostics, snapshot save and restore, daemon
+protocol codecs, and window backend preference and dispatch guards.
 
 ## Known limitations
 
-- The window frontend uses X11 through XWayland on Wayland desktops. There is
-  no native Wayland backend and no IME support yet.
+- The Wayland backend covers CLIPBOARD but not the PRIMARY selection, does not
+  implement a decoration or window-control protocol (the compositor draws
+  decorations), and treats window resize requests as no-ops because the
+  compositor decides the toplevel size. Opacity is ignored on Wayland because
+  there is no core opacity protocol.
+- Wayland IME support uses text-input-unstable-v3; X11 IME support uses XIM
+  committed text. Preedit rendering in Doggy is only wired for Wayland.
 - The kitty keyboard implementation covers flags 1 and 8 for printable keys
   and basic functional keys. Event type, alternate key, and associated text
   reporting are not implemented.
 - `window.decorations` is parsed and stored, but the window manager controls
-  decorations on X11.
-- Opacity depends on a compositor that honors `_NET_WM_WINDOW_OPACITY`.
+  decorations on X11 and the compositor controls them on Wayland.
+- X11 opacity depends on a compositor that honors `_NET_WM_WINDOW_OPACITY`.
 - Redraws are event driven without a fixed frame clock. Buffer swaps never
   block, so redraw timing follows input and output activity.
 - Glyph fallback uses the configured family and a small fixed fallback list.
