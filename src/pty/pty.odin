@@ -47,6 +47,7 @@ spawn :: proc(opts: Spawn_Options) -> (p: Pty, err: string) {
 	}
 	if pid == 0 {
 		// Child: set up environment and exec. Only async signal safe calls.
+		sys.close_extra_fds()
 		sys.setenv("TERM", "xterm-256color", 1)
 		sys.setenv("COLORTERM", "truecolor", 1)
 		prog: cstring
@@ -66,6 +67,7 @@ spawn :: proc(opts: Spawn_Options) -> (p: Pty, err: string) {
 			cargv[i] = strings.clone_to_cstring(a)
 		}
 		cargv[len(argv)] = nil
+		sys.close_extra_fds()
 		sys.execvp(prog, raw_data(cargv))
 		sys._exit(127)
 	}
