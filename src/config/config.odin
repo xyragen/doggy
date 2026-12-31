@@ -262,7 +262,9 @@ default_config :: proc() -> Config {
 	c.errors = make([dynamic]string)
 	// Default key table.
 	add_default_binding(&c, "ctrl+shift+c", ACTION_COPY)
+	add_default_binding(&c, "ctrl+insert", ACTION_COPY)
 	add_default_binding(&c, "ctrl+shift+v", ACTION_PASTE)
+	add_default_binding(&c, "shift+insert", ACTION_PASTE)
 	add_default_binding(&c, "ctrl+f", ACTION_SEARCH_OPEN)
 	add_default_binding(&c, "ctrl+equal", ACTION_FONT_SIZE_DELTA)
 	add_default_binding(&c, "ctrl+shift+equal", ACTION_FONT_SIZE_DELTA)
