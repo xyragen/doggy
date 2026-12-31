@@ -247,6 +247,7 @@ resolve_font_path :: proc(family: string, style: string) -> string {
 	}
 	cpat := strings.clone_to_cstring(pattern_str)
 	pat := fc_name_parse(cpat)
+	delete(cpat)
 	if pat == nil {
 		return ""
 	}
@@ -331,8 +332,8 @@ font_init :: proc(f: ^Font, spec: Font_Spec) -> (ok: bool, err: string) {
 			"/usr/share/fonts/liberation-fonts/LiberationMono-Regular.ttf",
 		}
 		for p in leave_fallback {
-			reg_path = p
-			if load_face(&f.faces[0], f.lib, reg_path, spec.px) {
+			if load_face(&f.faces[0], f.lib, p, spec.px) {
+				reg_path = strings.clone(p)
 				break
 			}
 		}
@@ -340,6 +341,7 @@ font_init :: proc(f: ^Font, spec: Font_Spec) -> (ok: bool, err: string) {
 		load_face(&f.faces[0], f.lib, reg_path, spec.px)
 	}
 	if !f.faces[0].loaded {
+		delete(reg_path)
 		ft_done_free_type(f.lib)
 		f.lib = nil
 		return false, "no usable font found"
@@ -375,6 +377,10 @@ font_init :: proc(f: ^Font, spec: Font_Spec) -> (ok: bool, err: string) {
 			load_face(&f.faces[3], f.lib, reg_path, spec.px)
 		}
 	}
+	delete(reg_path)
+	delete(bold_path)
+	delete(italic_path)
+	delete(bi_path)
 
 	// Metrics from the regular face at the requested pixel size.
 	face := f.faces[0].ft
@@ -414,6 +420,7 @@ load_face :: proc(face: ^Font_Face, lib: FT_Library, path: string, px: f32) -> b
 		return false
 	}
 	cpath := strings.clone_to_cstring(path)
+	defer delete(cpath)
 	ft: FT_Face
 	if ft_new_face(lib, cpath, 0, &ft) != 0 || ft == nil {
 		return false
