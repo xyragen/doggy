@@ -94,3 +94,17 @@ test_config_combo_and_bindings :: proc(t: ^testing.T) {
 	testing.expect(t, config.is_known_action("detach_session"), "detach known")
 	testing.expect(t, !config.is_known_action("explode"), "unknown action rejected")
 }
+
+@(test)
+test_config_default_insert_clipboard_bindings :: proc(t: ^testing.T) {
+	c := config.default_config()
+	defer config.config_destroy(&c)
+	combos := [4]string{"ctrl+shift+c", "ctrl+insert", "ctrl+shift+v", "shift+insert"}
+	actions := [4]string{config.ACTION_COPY, config.ACTION_COPY, config.ACTION_PASTE, config.ACTION_PASTE}
+	for combo, i in combos {
+		action, ref, found := config.config_find_binding(&c, combo)
+		testing.expect(t, found, combo)
+		testing.expect_value(t, action, actions[i])
+		testing.expect_value(t, ref, i32(-1))
+	}
+}
