@@ -55,6 +55,7 @@ Grid :: struct {
 	sb_ring:        []Cell,    // ring buffer of sb_cap * cols cells, lazily allocated
 	sb_count:       int,       // number of valid history lines (<= sb_cap)
 	sb_head:        int,       // ring line index where the next line is written
+	sb_pushed:      u64,       // total history lines pushed since init
 	use_scrollback: bool,
 }
 
@@ -69,6 +70,7 @@ init :: proc(g: ^Grid, cols, rows, scrollback_lines: int, use_scrollback := true
 	clear_all(g, DEFAULT_CELL)
 	g.sb_count = 0
 	g.sb_head = 0
+	g.sb_pushed = 0
 	g.sb_ring = nil
 }
 
@@ -188,6 +190,7 @@ push_scrollback :: proc(g: ^Grid, row: []Cell) {
 	dst := g.sb_ring[g.sb_head * g.cols:(g.sb_head + 1) * g.cols]
 	copy(dst, row)
 	g.sb_head = (g.sb_head + 1) % g.sb_cap
+	g.sb_pushed += 1
 	if g.sb_count < g.sb_cap {
 		g.sb_count += 1
 	}
@@ -197,6 +200,7 @@ push_scrollback :: proc(g: ^Grid, row: []Cell) {
 clear_scrollback :: proc(g: ^Grid) {
 	g.sb_count = 0
 	g.sb_head = 0
+	g.sb_pushed = 0
 }
 
 // line_count returns history plus active rows.
