@@ -1683,6 +1683,129 @@ wl_teardown :: proc(ww: ^Wayland_Window) {
 	if ww == nil {
 		return
 	}
+	// Tear down EGL while the Wayland surface and wl_egl_window still exist.
+	if ww.egl_context != egl.NO_CONTEXT {
+		egl.MakeCurrent(ww.egl_display, egl.NO_SURFACE, egl.NO_SURFACE, egl.NO_CONTEXT)
+	}
+	if ww.egl_surface != egl.NO_SURFACE {
+		egl.DestroySurface(ww.egl_display, ww.egl_surface)
+		ww.egl_surface = egl.NO_SURFACE
+	}
+	if ww.egl_context != egl.NO_CONTEXT {
+		egl.DestroyContext(ww.egl_display, ww.egl_context)
+		ww.egl_context = egl.NO_CONTEXT
+	}
+	if ww.egl_window != nil {
+		wl_egl_window_destroy(ww.egl_window)
+		ww.egl_window = nil
+	}
+	if ww.egl_display != egl.NO_DISPLAY {
+		egl.Terminate(ww.egl_display)
+		ww.egl_display = egl.NO_DISPLAY
+	}
+	if ww.cursor_theme != nil {
+		wl_cursor_theme_destroy(ww.cursor_theme)
+		ww.cursor_theme = nil
+		ww.cursor = nil
+	}
+	if ww.text_input != nil {
+		zwp_text_input_v3_destroy(ww.text_input)
+		ww.text_input = nil
+	}
+	if ww.text_input_manager != nil {
+		wl_proxy_destroy(ww.text_input_manager)
+		ww.text_input_manager = nil
+	}
+	for ww.source_count > 0 {
+		ww.source_count -= 1
+		if ww.sources[ww.source_count] != nil {
+			wl_data_source_destroy(ww.sources[ww.source_count])
+			ww.sources[ww.source_count] = nil
+		}
+	}
+	if ww.offer != nil {
+		wl_data_offer_destroy(ww.offer)
+		ww.offer = nil
+	}
+	ww.offer_pending = nil
+	if ww.data_device != nil {
+		wl_proxy_destroy(ww.data_device)
+		ww.data_device = nil
+	}
+	if ww.data_device_manager != nil {
+		wl_proxy_destroy(ww.data_device_manager)
+		ww.data_device_manager = nil
+	}
+	if ww.pointer != nil {
+		wl_pointer_release(ww.pointer)
+		ww.pointer = nil
+	}
+	if ww.keyboard != nil {
+		wl_keyboard_release(ww.keyboard)
+		ww.keyboard = nil
+	}
+	if ww.seat != nil {
+		wl_proxy_destroy(ww.seat)
+		ww.seat = nil
+	}
+	if ww.xdg_toplevel != nil {
+		xdg_toplevel_destroy(ww.xdg_toplevel)
+		ww.xdg_toplevel = nil
+	}
+	if ww.xdg_surface != nil {
+		xdg_surface_destroy(ww.xdg_surface)
+		ww.xdg_surface = nil
+	}
+	if ww.cursor_surface != nil {
+		wl_surface_destroy(ww.cursor_surface)
+		ww.cursor_surface = nil
+	}
+	if ww.surface != nil {
+		wl_surface_destroy(ww.surface)
+		ww.surface = nil
+	}
+	if ww.xdg_wm_base != nil {
+		wl_proxy_destroy(ww.xdg_wm_base)
+		ww.xdg_wm_base = nil
+	}
+	if ww.compositor != nil {
+		wl_proxy_destroy(ww.compositor)
+		ww.compositor = nil
+	}
+	if ww.shm != nil {
+		wl_proxy_destroy(ww.shm)
+		ww.shm = nil
+	}
+	if ww.registry != nil {
+		wl_proxy_destroy(ww.registry)
+		ww.registry = nil
+	}
+	if ww.display != nil {
+		wl_display_flush(ww.display)
+		wl_display_disconnect(ww.display)
+		ww.display = nil
+	}
+	if ww.xkb_state != nil {
+		xkb_state_unref(ww.xkb_state)
+		ww.xkb_state = nil
+	}
+	if ww.xkb_keymap != nil {
+		xkb_keymap_unref(ww.xkb_keymap)
+		ww.xkb_keymap = nil
+	}
+	if ww.xkb_context != nil {
+		xkb_context_unref(ww.xkb_context)
+		ww.xkb_context = nil
+	}
+	delete(ww.clipboard_out)
+	delete(ww.clipboard_in)
+}
+
+@(private = "file")
+wl_teardown :: proc(ww: ^Wayland_Window) {
+	if ww == nil {
+		return
+	}
 	if ww.text_input != nil {
 		zwp_text_input_v3_destroy(ww.text_input)
 		ww.text_input = nil
