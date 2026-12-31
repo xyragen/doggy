@@ -21,9 +21,16 @@ repository.
   `xterm-256color`.
 - Mouse reporting (X10, normal, button, any) with SGR, urxvt, UTF-8, and pixel
   protocols. Bracketed paste and focus event modes.
-- Scrollback viewport, mouse selection with primary and clipboard copy,
-  incremental search with highlighted matches, URL detection with
-  Ctrl+click, and a confirmation prompt before closing when enabled.
+- Scrollback viewport with a slim position indicator, mouse selection with
+  primary and clipboard copy, double-click word selection, triple-click line
+  selection, drag auto-scroll, incremental search with highlighted matches,
+  URL detection with Ctrl+click, and a confirmation prompt before closing
+  when enabled.
+- Blinking cursor driven by a timer, faint text dimming, synchronized output
+  frame holding, and event-driven redraws so an idle window uses no CPU.
+- Alternate-screen wheel scrolling with mode 1007 (wheel events become arrow
+  keys) and non-blocking GLX buffer swaps so hidden windows cannot stall the
+  event loop.
 - Lua configuration with hot reload, diagnostics overlay, and callback key
   bindings (`src/lua`).
 - Optional session daemon `doggyd` that keeps PTY sessions alive across
@@ -87,10 +94,12 @@ replaced only when no daemon answers on it.
 
 Doggy reads `~/.config/doggy/init.lua`. A missing file or missing key keeps
 the compiled default. Syntax errors fall back to defaults and show a
-diagnostic overlay and a stderr line. Field type errors and out-of-range
-values are clamped and reported without stopping the terminal. The file is
-checked once per second; a change reloads colors, scrollback capacity, font
-metrics, opacity, and key bindings while sessions keep running.
+  diagnostic overlay and a stderr line. Field type errors and out-of-range
+  values are clamped and reported without stopping the terminal. The file is
+  checked once per second; a change reloads colors, scrollback capacity, font
+  metrics, opacity, and key bindings while sessions keep running. Each reload
+  evaluates the file with fresh config tables, so a removed section returns to
+  its compiled default; old Lua key callbacks are released from the registry.
 
 ### `font`
 
@@ -146,7 +155,9 @@ Default bindings:
 | Combo | Action |
 | --- | --- |
 | `ctrl+shift+c` | copy |
+| `ctrl+insert` | copy |
 | `ctrl+shift+v` | paste |
+| `shift+insert` | paste |
 | `ctrl+f` | search_open |
 | `ctrl+equal`, `ctrl+shift+equal` | font_size_delta (larger) |
 | `ctrl+minus` | font_size_delta (smaller) |
@@ -191,9 +202,17 @@ encoding; and Escape uses CSI 27 u when flag 1 is active.
 
 Shift+Page Up and Shift+Page Down scroll the viewport. The mouse wheel scrolls
 by `3 * scrollback.multiplier` lines unless the child enabled mouse reporting
-or Shift is held. Mouse selection copies to PRIMARY on release, and
-Ctrl+Shift+C copies selection text to CLIPBOARD. Middle click pastes PRIMARY.
-Ctrl+click opens an `http://` or `https://` URL with `xdg-open`.
+or Shift is held. On the alternate screen with mode 1007 enabled, the wheel
+sends arrow keys instead. While history is active, a thin scrollbar thumb is
+drawn on the right edge.
+
+Mouse selection copies to PRIMARY on release, and Ctrl+Shift+C or Ctrl+Insert
+copies selection text to CLIPBOARD. Double-click selects a word and triple
+click selects the row. Dragging beyond the top or bottom edge scrolls the
+viewport. Middle click or Shift+Insert pastes PRIMARY; Ctrl+Shift+V pastes
+CLIPBOARD. Ctrl+click opens an `http://` or `https://` URL with `xdg-open`.
+New output arriving while the viewport is scrolled keeps the same history
+lines in view instead of jumping.
 
 Ctrl+F opens the search overlay. Typing updates matches immediately, Enter
 and Up/Down move between matches, Escape closes the search and clears marks.
@@ -228,8 +247,8 @@ odin test tests
 The suite is headless and covers the VT parser state machine, every
 implemented escape sequence, grid operations and scrollback, PTY spawning and
 resize, fonts and shaping, configuration defaults and normalization, Lua
-loading and diagnostics, snapshot save and restore, and daemon protocol
-codecs.
+loading, reload reset, and diagnostics, snapshot save and restore, and
+daemon protocol codecs.
 
 ## Known limitations
 
@@ -241,6 +260,8 @@ codecs.
 - `window.decorations` is parsed and stored, but the window manager controls
   decorations on X11.
 - Opacity depends on a compositor that honors `_NET_WM_WINDOW_OPACITY`.
+- Redraws are event driven without a fixed frame clock. Buffer swaps never
+  block, so redraw timing follows input and output activity.
 - Glyph fallback uses the configured family and a small fixed fallback list.
   Missing scripts render as replacement boxes when no system font covers
   them.
