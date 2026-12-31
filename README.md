@@ -1,2 +1,250 @@
 # doggy
-doggy is a gpu accelerated terminal emulator
+
+Doggy is a GPU-accelerated, scriptable terminal emulator written in Odin. The
+PTY layer, VT500 parser, cell grid, font atlas, instanced renderer, window
+frontend, Lua configuration, and session daemon are all implemented in this
+repository.
+
+## Features
+
+- Headless PTY and VT500 core (`src/pty`, `src/vt`, `src/grid`) with a packed
+  16-byte cell, primary and alternate screens, scroll regions, and a ring
+  buffer for scrollback.
+- FreeType and HarfBuzz font loading, dynamic glyph atlas, and a single draw
+  call instanced OpenGL 3.3 renderer (`src/render`, `shaders`).
+- Native X11 window with a GLX OpenGL 3.3 context, keyboard and mouse input,
+  and clipboard selections (`src/window`).
+- UTF-8 text, wide characters, DEC line drawing charset, 256-color and 24-bit
+  TrueColor, underline styles, strikethrough and overline.
+- DA1, DA2, and XTGETTCAP replies advertising TrueColor, bracketed paste,
+  synchronized output, and the kitty keyboard protocol. `TERM` defaults to
+  `xterm-256color`.
+- Mouse reporting (X10, normal, button, any) with SGR, urxvt, UTF-8, and pixel
+  protocols. Bracketed paste and focus event modes.
+- Scrollback viewport, mouse selection with primary and clipboard copy,
+  incremental search with highlighted matches, URL detection with
+  Ctrl+click, and a confirmation prompt before closing when enabled.
+- Lua configuration with hot reload, diagnostics overlay, and callback key
+  bindings (`src/lua`).
+- Optional session daemon `doggyd` that keeps PTY sessions alive across
+  window detach and reattach and restores the exact grid, colors, and
+  scrollback (`src/daemon`).
+
+## Repository layout
+
+- `main.odin`, `input.odin`, `actions.odin`, `daemon_client.odin`: frontend
+  entry point, key and mouse handling, actions, search and selection, and
+  daemon client.
+- `src/pty/`: PTY allocation, child lifecycle, non-blocking reads, resize.
+- `src/vt/`: VT500 state machine parser, terminal dispatchers, snapshot.
+- `src/grid/`: cell grid, scroll regions, scrollback ring, search.
+- `src/render/`: font, atlas, renderer.
+- `src/window/`: X11 and GLX bindings for the window.
+- `src/config/`: typed configuration with compiled defaults and key combos.
+- `src/lua/`: embedded Lua 5.4 config loader and hooks.
+- `src/daemon/`: Unix socket protocol and session daemon loop.
+- `doggyd/`: daemon entry point.
+- `shaders/`: cell vertex and fragment shaders.
+- `tests/`: headless unit tests.
+
+## Build
+
+Requirements on Linux: Odin (`dev-2026-12`), C library headers, libutil,
+FreeType, HarfBuzz, fontconfig, X11, GLX/OpenGL, and Lua 5.4 (through
+`vendor:lua`).
+
+```sh
+mkdir -p bin
+odin build . -out:bin/doggy
+odin build doggyd -out:bin/doggyd
+```
+
+The output path must not be the `doggyd` source directory. Keep both
+binaries in the same directory so the client can find `doggyd` on demand.
+
+## Run
+
+```sh
+./bin/doggy
+./bin/doggy --config /path/to/init.lua
+./bin/doggy --new-session      # daemon mode: always create a new session
+```
+
+The config path is chosen in this order: `DOGGY_CONFIG`, `--config`,
+`$XDG_CONFIG_HOME/doggy/init.lua`, `$HOME/.config/doggy/init.lua`.
+
+Run the daemon manually with:
+
+```sh
+./bin/doggyd --socket /run/user/$UID/doggy.sock --foreground
+```
+
+Without `--foreground` or `--no-daemonize`, `doggyd` forks into its own
+session. The socket is created with mode `0600`, and a stale socket file is
+replaced only when no daemon answers on it.
+
+## Configuration
+
+Doggy reads `~/.config/doggy/init.lua`. A missing file or missing key keeps
+the compiled default. Syntax errors fall back to defaults and show a
+diagnostic overlay and a stderr line. Field type errors and out-of-range
+values are clamped and reported without stopping the terminal. The file is
+checked once per second; a change reloads colors, scrollback capacity, font
+metrics, opacity, and key bindings while sessions keep running.
+
+### `font`
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `family` | `"monospace"` | Regular font family |
+| `size` | `13` | Pixel size, clamped to 4..96 |
+| `bold_family` | `""` | Optional bold family |
+| `italic_family` | `""` | Optional italic family |
+| `ligatures` | `true` | Enable ligature shaping |
+| `cell_width_scale` | `1.0` | Cell width multiplier |
+| `cell_height_scale` | `1.0` | Cell height multiplier |
+
+### `window`
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `padding` | `8` | Inner padding in pixels, clamped to 0..64 |
+| `opacity` | `1.0` | `_NET_WM_WINDOW_OPACITY` value, clamped to 0..1 |
+| `decorations` | `true` | Stored preference for window decorations |
+| `confirm_close` | `false` | Ask before closing the window |
+| `dynamic_title` | `true` | Follow the terminal title escape sequences |
+
+### `colors`
+
+`foreground`, `background`, `cursor`, `selection_fg`, and `selection_bg` take
+`"#rgb"` or `"#rrggbb"` strings. `palette` is a table of 16 colors; both
+`palette[0..15]` and one-based arrays are accepted.
+
+Defaults: foreground `#d4d4d4`, background `#1e1e1e`, cursor `#ffffff`,
+selection foreground `#ffffff`, selection background `#264f78`, and a
+standard 16-color ANSI palette.
+
+### `scrollback`
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `lines` | `10000` | History ring capacity, clamped to 0..2000000 |
+| `multiplier` | `3.0` | Wheel scroll speed multiplier |
+
+### `keys`
+
+A `keys` table replaces the default bindings. Keys are combos such as
+`"ctrl+shift+c"` or `"ctrl+alt+k"`. Values are action names or Lua functions.
+Combos are normalized: modifier order is `ctrl`, `alt`, `shift`, `super`,
+names are lowercase, `plus` maps to `equal`, and `page_up` maps to `pageup`.
+
+Actions: `copy`, `paste`, `search_open`, `font_size_delta`,
+`spawn_window`, `detach_session`.
+
+Default bindings:
+
+| Combo | Action |
+| --- | --- |
+| `ctrl+shift+c` | copy |
+| `ctrl+shift+v` | paste |
+| `ctrl+f` | search_open |
+| `ctrl+equal`, `ctrl+shift+equal` | font_size_delta (larger) |
+| `ctrl+minus` | font_size_delta (smaller) |
+| `ctrl+0` | font_size_delta (reset) |
+| `ctrl+shift+n` | spawn_window |
+| `ctrl+shift+d` | detach_session |
+
+Example:
+
+```lua
+keys = {
+    ["ctrl+shift+c"] = "copy",
+    ["ctrl+shift+v"] = "paste",
+    ["ctrl+f"] = "search_open",
+    ["ctrl+shift+d"] = "detach_session",
+    ["ctrl+alt+k"] = function()
+        doggy.write("echo hello\n")
+    end,
+}
+```
+
+### `daemon`
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Route the window through `doggyd` |
+| `socket_path` | `/run/user/$UID/doggy.sock` | Absolute path under 108 bytes, no `..` |
+
+### Lua helpers
+
+- `doggy.write(text)` sends bytes to the terminal session input.
+- `doggy.log(text)` shows a diagnostic overlay line and writes stderr.
+- `doggy.on(event, fn)` registers a handler for `startup`, `bell`, or
+  `config_reload`.
+
+## Keyboard and mouse
+
+Text input is UTF-8. Arrow, Home, End, Insert, Delete, Page Up, Page Down,
+and F1..F12 honor application cursor mode and xterm modifier parameters.
+Kitty keyboard flags 1 and 8 switch modified or all printable keys to CSI u
+encoding; and Escape uses CSI 27 u when flag 1 is active.
+
+Shift+Page Up and Shift+Page Down scroll the viewport. The mouse wheel scrolls
+by `3 * scrollback.multiplier` lines unless the child enabled mouse reporting
+or Shift is held. Mouse selection copies to PRIMARY on release, and
+Ctrl+Shift+C copies selection text to CLIPBOARD. Middle click pastes PRIMARY.
+Ctrl+click opens an `http://` or `https://` URL with `xdg-open`.
+
+Ctrl+F opens the search overlay. Typing updates matches immediately, Enter
+and Up/Down move between matches, Escape closes the search and clears marks.
+
+## Session daemon
+
+When `daemon.enabled = true`, Doggy connects to `doggyd` and asks to attach a
+detached session or create a new one. If the socket is missing, Doggy starts
+the `doggyd` binary from its own directory.
+
+`Ctrl+Shift+D` sends the exact terminal snapshot to the daemon and closes the
+window without sending SIGHUP to the child. The daemon keeps reading the PTY,
+parses output, answers terminal queries, and updates its mirror terminal. Run
+`doggy` again to attach the most recent detached session. `Ctrl+Shift+N`
+opens a new window with a new session.
+
+Protocol: Unix stream socket, frames are one kind byte and a little endian
+32-bit payload length followed by the payload. Message kinds are `HELLO`,
+`SNAPSHOT`, `OUTPUT`, `INPUT`, `RESIZE`, `DETACH`, `DETACHED`, `CHILD_EXIT`,
+and `ERROR`. Snapshots use magic `DGS1`, version 1, and include grid
+dimensions, primary and alternate cells, scrollback, palette and color
+overrides, cursor and saved cursor, modes, charsets, mouse and kitty state,
+and pending parser buffers. This keeps reattach exact even in the middle of
+an escape sequence.
+
+## Tests
+
+```sh
+odin test tests
+```
+
+The suite is headless and covers the VT parser state machine, every
+implemented escape sequence, grid operations and scrollback, PTY spawning and
+resize, fonts and shaping, configuration defaults and normalization, Lua
+loading and diagnostics, snapshot save and restore, and daemon protocol
+codecs.
+
+## Known limitations
+
+- The window frontend uses X11 through XWayland on Wayland desktops. There is
+  no native Wayland backend and no IME support yet.
+- The kitty keyboard implementation covers flags 1 and 8 for printable keys
+  and basic functional keys. Event type, alternate key, and associated text
+  reporting are not implemented.
+- `window.decorations` is parsed and stored, but the window manager controls
+  decorations on X11.
+- Opacity depends on a compositor that honors `_NET_WM_WINDOW_OPACITY`.
+- Glyph fallback uses the configured family and a small fixed fallback list.
+  Missing scripts render as replacement boxes when no system font covers
+  them.
+- OSC 52 clipboard writes received while a session is detached are dropped by
+  the daemon because no window owns the clipboard at that time.
+- `vim`, `htop`, and `tmux` were not installed in the build environment, so
+  interactive TUI checks used `zsh`, shell output, and scripted sessions.
