@@ -244,6 +244,7 @@ default_config :: proc() -> Config {
 	add_default_binding(&c, "ctrl+shift+v", ACTION_PASTE)
 	add_default_binding(&c, "ctrl+f", ACTION_SEARCH_OPEN)
 	add_default_binding(&c, "ctrl+equal", ACTION_FONT_SIZE_DELTA)
+	add_default_binding(&c, "ctrl+shift+equal", ACTION_FONT_SIZE_DELTA)
 	add_default_binding(&c, "ctrl+minus", ACTION_FONT_SIZE_DELTA)
 	add_default_binding(&c, "ctrl+0", ACTION_FONT_SIZE_DELTA)
 	add_default_binding(&c, "ctrl+shift+n", ACTION_SPAWN_WINDOW)
