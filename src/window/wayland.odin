@@ -294,6 +294,16 @@ wl_surface_commit :: proc "contextless" (surface: rawptr) {
 }
 
 @(private = "file")
+wl_surface_attach :: proc "contextless" (surface: rawptr, buffer: rawptr, x, y: i32) {
+	wl_proxy_marshal_flags(surface, 1, nil, wl_proxy_get_version(surface), 0, buffer, x, y)
+}
+
+@(private = "file")
+wl_surface_damage :: proc "contextless" (surface: rawptr, x, y, width, height: i32) {
+	wl_proxy_marshal_flags(surface, 2, nil, wl_proxy_get_version(surface), 0, x, y, width, height)
+}
+
+@(private = "file")
 wl_surface_destroy :: proc "contextless" (surface: rawptr) {
 	wl_proxy_marshal_flags(surface, 0, nil, wl_proxy_get_version(surface), WL_MARSHAL_FLAG_DESTROY)
 }
@@ -547,6 +557,7 @@ Wayland_Window :: struct {
 	text_input_manager:  rawptr,
 	text_input:          rawptr,
 	surface:             rawptr,
+	cursor_surface:      rawptr,
 	xdg_surface:         rawptr,
 	xdg_toplevel:        rawptr,
 
@@ -875,10 +886,14 @@ pointer_enter :: proc "c" (data: rawptr, pointer: rawptr, serial: u32, surface: 
 	ww.pointer_entered = true
 	ww.pointer_x = fixed_to_int(x)
 	ww.pointer_y = fixed_to_int(y)
-	if ww.pointer != nil && ww.cursor != nil && ww.cursor.image_count > 0 && ww.cursor.images != nil {
+	if ww.pointer != nil && ww.cursor_surface != nil && ww.cursor != nil && ww.cursor.image_count > 0 && ww.cursor.images != nil {
 		img := ww.cursor.images[0]
 		if img != nil {
-			wl_pointer_set_cursor(ww.pointer, serial, ww.surface, i32(img.hotspot_x), i32(img.hotspot_y))
+			buf := wl_cursor_image_get_buffer(img)
+			wl_pointer_set_cursor(ww.pointer, serial, ww.cursor_surface, i32(img.hotspot_x), i32(img.hotspot_y))
+			wl_surface_attach(ww.cursor_surface, buf, 0, 0)
+			wl_surface_damage(ww.cursor_surface, 0, 0, i32(img.width), i32(img.height))
+			wl_surface_commit(ww.cursor_surface)
 		}
 	}
 }
@@ -1363,6 +1378,7 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 		wl_teardown(ww)
 		return "cannot create Wayland surface"
 	}
+	ww.cursor_surface = wl_compositor_create_surface(ww.compositor)
 	ww.xdg_surface = xdg_wm_base_get_xdg_surface(ww.xdg_wm_base, ww.surface)
 	if ww.xdg_surface == nil {
 		wl_teardown(ww)
@@ -1712,6 +1728,10 @@ wl_teardown :: proc(ww: ^Wayland_Window) {
 	if ww.xdg_surface != nil {
 		xdg_surface_destroy(ww.xdg_surface)
 		ww.xdg_surface = nil
+	}
+	if ww.cursor_surface != nil {
+		wl_surface_destroy(ww.cursor_surface)
+		ww.cursor_surface = nil
 	}
 	if ww.surface != nil {
 		wl_surface_destroy(ww.surface)
