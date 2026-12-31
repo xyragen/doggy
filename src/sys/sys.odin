@@ -163,10 +163,16 @@ write_all :: proc(fd: i32, data: []u8) -> bool {
 // Format a sockaddr_un path from an Odin string. Paths longer than the
 // kernel limit are rejected so the address can never be truncated.
 sockaddr_un :: proc(path: string) -> (addr: Sockaddr_Un, ok: bool) {
+	// Zero the whole address so the bytes after the path stay NUL and the
+	// kernel binds a filesystem socket instead of an abstract one.
+	addr = {}
 	if len(path) == 0 || len(path) >= len(addr.sa_path) {
 		return addr, false
 	}
 	addr.sa_family = u16(AF_UNIX)
-	copy(addr.sa_path[:], transmute([]u8)path)
+	bytes := transmute([]u8)path
+	for i in 0 ..< len(bytes) {
+		addr.sa_path[i] = bytes[i]
+	}
 	return addr, true
 }
