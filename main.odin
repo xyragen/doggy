@@ -100,6 +100,11 @@ App :: struct {
 	last_click_col:   int,
 }
 
+// FRAME_INTERVAL locks presentation pacing to 60 frames per second. Poll waits
+// for the next tick so input and PTY reads are serviced only between frames,
+// and dirty tracking skips rendering when nothing changed.
+FRAME_INTERVAL :: 1.0 / 60.0
+
 now_seconds :: proc() -> f64 {
 	return f64(time.now()._nsec) / 1.0e9
 }
@@ -628,6 +633,7 @@ main :: proc() {
 
 	lua.lua_emit(&a.lu, "startup", nil)
 	a.last_config_check = now_seconds()
+	next_frame := now_seconds()
 
 	for a.running {
 		now := now_seconds()
@@ -654,7 +660,9 @@ main :: proc() {
 			nfds += 1
 		}
 
-		ready := sys.poll(&fds[0], uint(nfds), 50)
+		// Wake for the next frame tick, or sooner for input and child output.
+		wait_ms := i32(clamp(int((next_frame - now) * 1000.0 + 0.999), 0, 16))
+		ready := sys.poll(&fds[0], uint(nfds), wait_ms)
 		if ready > 0 {
 			if fds[0].revents != 0 {
 				window.window_pump(win)
@@ -673,6 +681,13 @@ main :: proc() {
 			break
 		}
 		frame_now := now_seconds()
+		if frame_now < next_frame {
+			continue
+		}
+		next_frame += FRAME_INTERVAL
+		if next_frame < frame_now {
+			next_frame = frame_now + FRAME_INTERVAL
+		}
 		if a.diag_until > 0 && frame_now >= a.diag_until {
 			a.diag_until = 0
 			a.dirty = true

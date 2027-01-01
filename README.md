@@ -34,7 +34,8 @@ repository.
   URL detection with Ctrl+click, and a confirmation prompt before closing
   when enabled.
 - Blinking cursor driven by a timer, faint text dimming, synchronized output
-  frame holding, and event-driven redraws so an idle window uses no CPU.
+  frame holding, and a fixed 60 Hz frame clock with dirty tracking. Buffer
+  swaps stay non-blocking so input and PTY reads are never stalled.
 - Alternate-screen wheel scrolling with mode 1007 (wheel events become arrow
   keys) and non-blocking buffer swaps so hidden windows cannot stall the
   event loop.
@@ -290,8 +291,6 @@ protocol codecs, and window backend preference and dispatch guards.
 - `window.decorations` is parsed and stored, but the window manager controls
   decorations on X11 and the compositor controls them on Wayland.
 - X11 opacity depends on a compositor that honors `_NET_WM_WINDOW_OPACITY`.
-- Redraws are event driven without a fixed frame clock. Buffer swaps never
-  block, so redraw timing follows input and output activity.
 - Glyph fallback uses the configured family and a small fixed fallback list.
   Missing scripts render as replacement boxes when no system font covers
   them.
