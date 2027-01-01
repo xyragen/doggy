@@ -135,7 +135,7 @@ the compiled default. Syntax errors fall back to defaults and show a
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `padding` | `8` | Inner padding in pixels, clamped to 0..64 |
-| `opacity` | `1.0` | Window opacity, clamped to 0..1; applied through `_NET_WM_WINDOW_OPACITY` on X11 and ignored on Wayland |
+| `opacity` | `1.0` | Window opacity, clamped to 0..1; rendered as premultiplied buffer alpha on Wayland and set through `_NET_WM_WINDOW_OPACITY` on X11 |
 | `decorations` | `true` | Request window manager or compositor decorations; applied through `_MOTIF_WM_HINTS` on X11 and `zxdg_decoration_manager_v1` on Wayland, and updated on config reload |
 | `confirm_close` | `false` | Ask before closing the window |
 | `dynamic_title` | `true` | Follow the terminal title escape sequences |
@@ -290,10 +290,8 @@ protocol codecs, and window backend preference and dispatch guards.
 
 ## Known limitations
 
-- Opacity is ignored on Wayland because there is no core opacity protocol.
-- `window.decorations` is parsed and stored, but the window manager controls
-  decorations on X11 and the compositor controls them on Wayland.
-- X11 opacity depends on a compositor that honors `_NET_WM_WINDOW_OPACITY`.
+- On X11, transparency requires a compositing manager that honors
+  `_NET_WM_WINDOW_OPACITY`.
 - Missing scripts render as replacement boxes when no installed system font
   covers them.
 - `vim`, `htop`, and `tmux` were not installed in the build environment, so

@@ -1843,21 +1843,35 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 		w.wl = nil
 		return "eglBindAPI failed"
 	}
+	// Ask for an alpha channel so the compositor blends the translucent
+	// buffer when window.opacity is below 1.
 	config_attribs := [?]i32{
 		egl.SURFACE_TYPE, egl.WINDOW_BIT,
 		egl.RENDERABLE_TYPE, egl.OPENGL_BIT,
 		egl.RED_SIZE, 8,
 		egl.GREEN_SIZE, 8,
 		egl.BLUE_SIZE, 8,
+		egl.ALPHA_SIZE, 8,
 		egl.DEPTH_SIZE, 24,
 		egl.NONE,
 	}
 	cfg: egl.Config
 	ncfg: i32
 	if !egl.ChooseConfig(edpy, &config_attribs[0], &cfg, 1, &ncfg) || ncfg < 1 {
-		wl_destroy(ww)
-		w.wl = nil
-		return "eglChooseConfig failed"
+		config_attribs_no_alpha := [?]i32{
+			egl.SURFACE_TYPE, egl.WINDOW_BIT,
+			egl.RENDERABLE_TYPE, egl.OPENGL_BIT,
+			egl.RED_SIZE, 8,
+			egl.GREEN_SIZE, 8,
+			egl.BLUE_SIZE, 8,
+			egl.DEPTH_SIZE, 24,
+			egl.NONE,
+		}
+		if !egl.ChooseConfig(edpy, &config_attribs_no_alpha[0], &cfg, 1, &ncfg) || ncfg < 1 {
+			wl_destroy(ww)
+			w.wl = nil
+			return "eglChooseConfig failed"
+		}
 	}
 	ww.egl_config = cfg
 	ewin := wl_egl_window_create(ww.surface, w.width, w.height)

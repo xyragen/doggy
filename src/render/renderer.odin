@@ -81,6 +81,9 @@ Frame :: struct {
 	overlays:      []Overlay_Line,
 	scroll_total:  int,
 	scroll_offset: int,
+	// opacity is in [0, 1] and scales the whole window including the buffer
+	// alpha. The application sets 1 on X11 and window.opacity on Wayland.
+	opacity:       f32,
 }
 
 Row_Glyph :: struct {
@@ -105,6 +108,7 @@ Renderer :: struct {
 	atlas_tex: u32,
 	u_res:     i32,
 	u_atlas:   i32,
+	u_opacity: i32,
 	instances: [dynamic]Instance,
 	row_cache: [dynamic]Row_Cache,
 	shape_out: [dynamic]Shaped_Glyph,
@@ -230,6 +234,7 @@ renderer_init :: proc(r: ^Renderer, font: ^Font, atlas: ^Atlas) -> (ok: bool, er
 	r.prog = prog
 	r.u_res = gl.GetUniformLocation(prog, "u_resolution")
 	r.u_atlas = gl.GetUniformLocation(prog, "u_atlas")
+	r.u_opacity = gl.GetUniformLocation(prog, "u_opacity")
 
 	// Unit quad.
 	quad := [8]f32{0, 0, 1, 0, 0, 1, 1, 1}
@@ -260,7 +265,9 @@ renderer_init :: proc(r: ^Renderer, font: ^Font, atlas: ^Atlas) -> (ok: bool, er
 	}
 
 	gl.Enable(gl.BLEND)
-	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+	// RGB uses premultiplied alpha. The destination alpha stays at the clear
+	// value so every pixel shares the window opacity on Wayland.
+	gl.BlendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE)
 
 	if !renderer_bind_atlas(r, atlas) {
 		return false, "failed to create atlas texture"
@@ -528,8 +535,8 @@ renderer_render :: proc(r: ^Renderer, frame: ^Frame) {
 	r.vp_w = f32(w)
 	r.vp_h = f32(h)
 	gl.Viewport(0, 0, w, h)
-	clear_col := color_f4(frame.default_bg)
-	gl.ClearColor(clear_col[0], clear_col[1], clear_col[2], 1.0)
+	opacity := clamp(frame.opacity, 0.0, 1.0)
+	gl.ClearColor(0.0, 0.0, 0.0, opacity)
 	gl.Clear(gl.COLOR_BUFFER_BIT)
 
 	clear(&r.instances)
@@ -538,6 +545,10 @@ renderer_render :: proc(r: ^Renderer, frame: ^Frame) {
 	cw := frame.cell_w
 	ch := frame.cell_h
 	font_baseline := r.font.baseline
+
+	// Default background quad. The clear colour is transparent black so the
+	// buffer alpha equals the window opacity everywhere.
+	push_quad(r, {0, 0}, {f32(w), f32(h)}, color_f4(frame.default_bg), solid_uv)
 
 	// Keep one row cache slot per visible row.
 	if len(r.row_cache) != frame.rows {
@@ -758,6 +769,7 @@ renderer_render :: proc(r: ^Renderer, frame: ^Frame) {
 	gl.UseProgram(r.prog)
 	gl.Uniform2f(r.u_res, r.vp_w, r.vp_h)
 	gl.Uniform1i(r.u_atlas, 0)
+	gl.Uniform1f(r.u_opacity, opacity)
 	gl.ActiveTexture(gl.TEXTURE0)
 	gl.BindTexture(gl.TEXTURE_2D, r.atlas_tex)
 	gl.BindVertexArray(r.vao)

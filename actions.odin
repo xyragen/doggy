@@ -443,6 +443,13 @@ build_frame :: proc(a: ^App) {
 		append(&a.frame_lines, line)
 	}
 
+	// Wayland compositors blend buffer alpha, so the renderer applies window
+	// opacity directly. X11 uses _NET_WM_WINDOW_OPACITY instead.
+	opacity := f32(1.0)
+	if a.win != nil && a.win.backend == .Wayland {
+		opacity = clamp(a.cfg.window.opacity, 0.0, 1.0)
+	}
+
 	sel := render.Selection{}
 	if a.sel_active {
 		sline := a.sel_anchor_line
@@ -486,6 +493,7 @@ build_frame :: proc(a: ^App) {
 		overlays      = a.overlay_lines[:],
 		scroll_total  = 0 if t.using_alt else g.sb_count,
 		scroll_offset = 0 if t.using_alt else a.view_offset,
+		opacity       = opacity,
 	}
 	a.frame.lines = a.frame_lines
 }

@@ -221,8 +221,9 @@ window_control :: proc(w: ^Window, action: Window_Control) {
 	}
 }
 
-// window_set_opacity applies opacity in [0, 1]. Only the X11 backend can
-// request compositor opacity; Wayland has no core opacity protocol.
+// window_set_opacity applies opacity in [0, 1]. X11 sets
+// _NET_WM_WINDOW_OPACITY for the compositing manager. Wayland applies opacity
+// as buffer alpha in the renderer, so this is a no-op on that backend.
 window_set_opacity :: proc(w: ^Window, opacity: f32) {
 	if w == nil {
 		return
