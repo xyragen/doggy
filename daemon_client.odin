@@ -15,6 +15,7 @@ import daemon "src/daemon"
 import pty "src/pty"
 import sys "src/sys"
 import vt "src/vt"
+import window "src/window"
 
 @(private = "file")
 daemon_try_connect :: proc(path: string) -> i32 {
@@ -208,6 +209,10 @@ daemon_pump :: proc(a: ^App) {
 	switch kind {
 	case daemon.MSG_OUTPUT:
 		handle_pty_output(a, payload)
+	case daemon.MSG_CLIPBOARD:
+		if a.win != nil && len(payload) > 0 {
+			window.window_set_clipboard(a.win, payload, false)
+		}
 	case daemon.MSG_CHILD_EXIT:
 		a.running = false
 	case daemon.MSG_ERROR:

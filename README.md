@@ -267,7 +267,9 @@ opens a new window with a new session.
 Protocol: Unix stream socket, frames are one kind byte and a little endian
 32-bit payload length followed by the payload. Message kinds are `HELLO`,
 `SNAPSHOT`, `OUTPUT`, `INPUT`, `RESIZE`, `DETACH`, `DETACHED`, `CHILD_EXIT`,
-and `ERROR`. Snapshots use magic `DGS1`, version 1, and include grid
+`ERROR`, and `CLIPBOARD`. OSC 52 writes parsed while a session is detached
+are buffered and sent as a `CLIPBOARD` frame after the snapshot when a window
+attaches, so the new window takes clipboard ownership with the latest text. Snapshots use magic `DGS1`, version 1, and include grid
 dimensions, primary and alternate cells, scrollback, palette and color
 overrides, cursor and saved cursor, modes, charsets, mouse and kitty state,
 and pending parser buffers. This keeps reattach exact even in the middle of
@@ -294,7 +296,5 @@ protocol codecs, and window backend preference and dispatch guards.
 - X11 opacity depends on a compositor that honors `_NET_WM_WINDOW_OPACITY`.
 - Missing scripts render as replacement boxes when no installed system font
   covers them.
-- OSC 52 clipboard writes received while a session is detached are dropped by
-  the daemon because no window owns the clipboard at that time.
 - `vim`, `htop`, and `tmux` were not installed in the build environment, so
   interactive TUI checks used `zsh`, shell output, and scripted sessions.

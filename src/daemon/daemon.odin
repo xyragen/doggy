@@ -28,6 +28,7 @@ MSG_DETACH     :: u8(6)
 MSG_DETACHED   :: u8(7)
 MSG_CHILD_EXIT :: u8(8)
 MSG_ERROR      :: u8(9)
+MSG_CLIPBOARD  :: u8(10)
 
 HELLO_MODE_ATTACH    :: u8(0) // attach any detached session, else create
 HELLO_MODE_CREATE    :: u8(1) // always create a new session
@@ -271,6 +272,10 @@ Session :: struct {
 	pty_open:   bool,
 	client_fd:  i32,
 	dead:       bool,
+	// OSC 52 clipboard writes received while detached are kept here and
+	// delivered to the next attached window as a MSG_CLIPBOARD frame.
+	pending_clipboard:       [dynamic]u8,
+	pending_clipboard_ready: bool,
 }
 
 Daemon :: struct {
@@ -314,8 +319,14 @@ flush_mirror :: proc(s: ^Session) {
 		}
 		vt.terminal_clear_responses(&s.term)
 	}
-	if _, ok := vt.terminal_take_clipboard(&s.term); ok {
-		// No clipboard owner while detached; data is intentionally dropped.
+	if data, ok := vt.terminal_take_clipboard(&s.term); ok {
+		if s.client_fd < 0 {
+			clear(&s.pending_clipboard)
+			for b in data {
+				append(&s.pending_clipboard, b)
+			}
+			s.pending_clipboard_ready = true
+		}
 	}
 }
 
@@ -422,6 +433,7 @@ handle_new_client :: proc(d: ^Daemon, fd: i32) {
 		sess.child = child
 		sess.pty_open = true
 		sess.client_fd = -1
+		sess.pending_clipboard = make([dynamic]u8)
 		vt.terminal_init(
 			&sess.term,
 			hello.cols,
@@ -458,6 +470,13 @@ handle_new_client :: proc(d: ^Daemon, fd: i32) {
 	delete(snap)
 	sent := send_frame(fd, MSG_SNAPSHOT, out)
 	delete(out)
+	if sent && s.pending_clipboard_ready {
+		if len(s.pending_clipboard) > 0 && !send_frame(fd, MSG_CLIPBOARD, s.pending_clipboard[:]) {
+			sent = false
+		}
+		s.pending_clipboard_ready = false
+		clear(&s.pending_clipboard)
+	}
 	if !sent {
 		close_client(s)
 	}
@@ -657,6 +676,7 @@ daemon_run :: proc(socket_path: string) -> (ok: bool, err: string) {
 					pty.close(&s.child)
 				}
 				vt.terminal_destroy(&s.term)
+				delete(s.pending_clipboard)
 				free(s)
 				ordered_remove(&d.sessions, i)
 			} else {
@@ -676,6 +696,7 @@ daemon_run :: proc(socket_path: string) -> (ok: bool, err: string) {
 			pty.close(&s.child)
 		}
 		vt.terminal_destroy(&s.term)
+		delete(s.pending_clipboard)
 		free(s)
 	}
 	delete(d.sessions)
