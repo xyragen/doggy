@@ -25,7 +25,17 @@ foreign x11_extra {
 	destroy_ic :: proc(ic: xlib.XIC) ---
 	@(link_name = "XCloseIM")
 	close_im :: proc(im: xlib.XIM) ---
+	@(link_name = "XFree")
+	x_free :: proc(data: rawptr) ---
 }
+
+// XIM preedit callback attributes and style. The vendored xlib only declares
+// the Nothing style, so the callback style constants are defined here.
+XIMPreeditCallbacks :: 0x0002
+XNPreeditStartCallback: cstring : "preeditStartCallback"
+XNPreeditDoneCallback:  cstring : "preeditDoneCallback"
+XNPreeditDrawCallback:  cstring : "preeditDrawCallback"
+XNPreeditCaretCallback: cstring : "preeditCaretCallback"
 
 // ------------------------------------------------------------ GLX ABI
 
@@ -128,9 +138,14 @@ X11_Window :: struct {
 	atoms:    Atoms,
 
 	// Input method state. ic is nil when XIM is unavailable and input falls
-	// back to plain XLookupString translation.
+	// back to plain XLookupString translation. With preedit callbacks, XIM
+	// reports composition text through preedit and Draw, which is converted
+	// to a UTF-8 Ime_Preedit event on the next pump.
 	im: xlib.XIM,
 	ic: xlib.XIC,
+	preedit:       [256]u8,
+	preedit_len:   int,
+	preedit_dirty: bool,
 
 	// Clipboard state.
 	clipboard_out:     [dynamic]u8,
@@ -274,19 +289,45 @@ x11_create :: proc(w: ^Window, title: string) -> string {
 	xlib.ChangeProperty(dpy, win, pid_atom, 6, 32, xlib.PropModeReplace, &pid_value, 1)
 	x11_set_title(xw, title)
 
-	// Input method setup. XIM supplies composed text through
-	// Xutf8LookupString when a locale input method exists; otherwise keys
-	// fall back to plain XLookupString translation.
+	// Input method setup. XIM supplies preedit through callbacks and committed
+	// text through Xutf8LookupString when a locale input method exists;
+	// otherwise keys fall back to plain XLookupString translation.
 	sys.setlocale(sys.LC_ALL, "")
 	xlib.SetLocaleModifiers("")
 	if im := xlib.OpenIM(dpy, nil, nil, nil); im != nil {
+		start_cb := xlib.XIMCallback{client_data = rawptr(xw), callback = x11_ime_preedit_start}
+		done_cb := xlib.XIMCallback{client_data = rawptr(xw), callback = x11_ime_preedit_done}
+		draw_cb := xlib.XIMCallback{client_data = rawptr(xw), callback = x11_ime_preedit_draw}
+		caret_cb := xlib.XIMCallback{client_data = rawptr(xw), callback = x11_ime_preedit_caret}
+		preedit_attrs := xlib.VaCreateNestedList(
+			0,
+			XNPreeditStartCallback, &start_cb,
+			XNPreeditDoneCallback, &done_cb,
+			XNPreeditDrawCallback, &draw_cb,
+			XNPreeditCaretCallback, &caret_cb,
+			rawptr(nil),
+		)
 		ic := xlib.CreateIC(
 			im,
-			cstring("inputStyle"), uintptr(xlib.XIMPreeditNothing | xlib.XIMStatusNothing),
+			cstring("inputStyle"), uintptr(XIMPreeditCallbacks | xlib.XIMStatusNothing),
 			cstring("clientWindow"), uintptr(win),
 			cstring("focusWindow"), uintptr(win),
+			cstring("preeditAttributes"), preedit_attrs,
 			nil,
 		)
+		if preedit_attrs != nil {
+			x_free(rawptr(preedit_attrs))
+		}
+		if ic == nil {
+			// Fall back to an input method with its own preedit window.
+			ic = xlib.CreateIC(
+				im,
+				cstring("inputStyle"), uintptr(xlib.XIMPreeditNothing | xlib.XIMStatusNothing),
+				cstring("clientWindow"), uintptr(win),
+				cstring("focusWindow"), uintptr(win),
+				nil,
+			)
+		}
 		if ic != nil {
 			xw.im = im
 			xw.ic = ic
@@ -511,12 +552,162 @@ encode_utf8 :: proc(out: []u8, count: ^int, cp: u32) {
 	}
 }
 
-// translate_key builds a Key_Info from an X key event. With an XIM input
-// context, composed text comes from Xutf8LookupString as ready UTF-8; without
-// one, XLookupString provides Latin-1 text that is promoted to UTF-8.
-// Unicode keysyms in the 0x01000000 range are converted directly.
+// x11_ime_preedit_start clears the preedit buffer when composition begins.
 @(private = "file")
-translate_key :: proc(w: ^X11_Window, ev: ^xlib.XKeyEvent, pressed: bool) -> Key_Info {
+x11_ime_preedit_start :: proc "c" (xim: xlib.XIM, client_data: rawptr, call_data: rawptr) {
+	w := cast(^X11_Window)client_data
+	if w == nil {
+		return
+	}
+	w.preedit_len = 0
+	w.preedit_dirty = true
+}
+
+// x11_ime_preedit_done clears the preedit buffer when composition ends.
+@(private = "file")
+x11_ime_preedit_done :: proc "c" (xim: xlib.XIM, client_data: rawptr, call_data: rawptr) {
+	w := cast(^X11_Window)client_data
+	if w == nil {
+		return
+	}
+	w.preedit_len = 0
+	w.preedit_dirty = true
+}
+
+@(private = "file")
+preedit_char_to_byte :: proc "contextless" (buf: []u8, char_idx: int) -> int {
+	if char_idx <= 0 {
+		return 0
+	}
+	i := 0
+	chars := 0
+	for i < len(buf) && chars < char_idx {
+		b := buf[i]
+		i += 1
+		if b >= 0xF0 {
+			i += 3
+		} else if b >= 0xE0 {
+			i += 2
+		} else if b >= 0xC0 {
+			i += 1
+		}
+		chars += 1
+	}
+	return min(i, len(buf))
+}
+
+// x11_ime_preedit_draw applies one XIM preedit edit to the UTF-8 buffer. The
+// edit range is in characters, matching the XIM callback protocol, while the
+// replacement text may be UTF-8 bytes or wide characters.
+@(private = "file")
+x11_ime_preedit_draw :: proc "c" (xim: xlib.XIM, client_data: rawptr, call_data: rawptr) {
+	w := cast(^X11_Window)client_data
+	if w == nil || call_data == nil {
+		return
+	}
+	d := cast(^xlib.XIMPreeditDrawCallbackStruct)call_data
+	old := w.preedit[:w.preedit_len]
+	start := preedit_char_to_byte(old, int(d.chg_first))
+	end := preedit_char_to_byte(old, int(d.chg_first) + max(int(d.chg_length), 0))
+	insert: [512]u8
+	insert_len := 0
+	if d.text != nil {
+		t := d.text
+		n := int(t.length)
+		if t.encoding_is_wchar {
+			if t.string.wide_char != nil {
+				for i in 0 ..< min(n, 64) {
+					cp := u32(t.string.wide_char[i])
+					if cp < 0x80 {
+						insert[insert_len] = u8(cp)
+						insert_len += 1
+					} else if cp < 0x800 && insert_len + 2 <= len(insert) {
+						insert[insert_len] = u8(0xC0 | (cp >> 6))
+						insert[insert_len + 1] = u8(0x80 | (cp & 0x3F))
+						insert_len += 2
+					} else if cp < 0x10000 && insert_len + 3 <= len(insert) {
+						insert[insert_len] = u8(0xE0 | (cp >> 12))
+						insert[insert_len + 1] = u8(0x80 | ((cp >> 6) & 0x3F))
+						insert[insert_len + 2] = u8(0x80 | (cp & 0x3F))
+						insert_len += 3
+					} else if insert_len + 4 <= len(insert) {
+						insert[insert_len] = u8(0xF0 | (cp >> 18))
+						insert[insert_len + 1] = u8(0x80 | ((cp >> 12) & 0x3F))
+						insert[insert_len + 2] = u8(0x80 | ((cp >> 6) & 0x3F))
+						insert[insert_len + 3] = u8(0x80 | (cp & 0x3F))
+						insert_len += 4
+					}
+				}
+			}
+		} else if t.string.multi_byte != nil && n > 0 {
+			n = min(n, len(insert))
+			for i in 0 ..< n {
+				insert[i] = t.string.multi_byte[i]
+			}
+			insert_len = n
+		}
+	}
+	next: [256]u8
+	next_len := 0
+	truncated := false
+	take := min(start, len(next))
+	for i in 0 ..< take {
+		next[i] = old[i]
+	}
+	next_len = take
+	for i in 0 ..< insert_len {
+		if next_len >= len(next) {
+			truncated = true
+			break
+		}
+		next[next_len] = insert[i]
+		next_len += 1
+	}
+	if end < len(old) {
+		for i in end ..< len(old) {
+			if next_len >= len(next) {
+				truncated = true
+				break
+			}
+			next[next_len] = old[i]
+			next_len += 1
+		}
+	}
+	if truncated {
+		// Drop a partial UTF-8 sequence at the truncation point.
+		for next_len > 0 && (next[next_len - 1] & 0xC0) == 0x80 {
+			next_len -= 1
+		}
+		if next_len > 0 {
+			next_len -= 1
+		}
+	}
+	w.preedit_len = next_len
+	for i in 0 ..< next_len {
+		w.preedit[i] = next[i]
+	}
+	w.preedit_dirty = true
+}
+
+@(private = "file")
+x11_ime_preedit_caret :: proc "c" (xim: xlib.XIM, client_data: rawptr, call_data: rawptr) {
+	if call_data == nil {
+		return
+	}
+	d := cast(^xlib.XIMPreeditCaretCallbackStruct)call_data
+	// Keep the caret at the end of the preedit string.
+	d.position = 0
+	d.direction = .XIMDontChang
+	d.style = .XIMIsInvisible
+}
+
+// translate_key builds a Key_Info from an X key event. With an XIM input
+// context, composed text comes from Xutf8LookupString as ready UTF-8 and
+// LookupChars status marks committed composition text; without one,
+// XLookupString provides Latin-1 text that is promoted to UTF-8. Unicode
+// keysyms in the 0x01000000 range are converted directly.
+@(private = "file")
+translate_key :: proc(w: ^X11_Window, ev: ^xlib.XKeyEvent, pressed: bool) -> (info: Key_Info, ime_commit: bool) {
 	ks: xlib.KeySym
 	tmp: [64]u8
 	n: i32
@@ -527,11 +718,14 @@ translate_key :: proc(w: ^X11_Window, ev: ^xlib.XKeyEvent, pressed: bool) -> Key
 		if n < 0 {
 			n = 0
 		}
+		if status == .LookupChars {
+			ime_commit = true
+		}
 	} else {
 		status: xlib.XComposeStatus
 		n = xlib.LookupString(ev, &tmp[0], i32(len(tmp)), &ks, &status)
 	}
-	info := Key_Info{
+	info = Key_Info{
 		keysym   = u64(ks),
 		keycode  = ev.keycode,
 		mods     = mods_from_state(ev.state),
@@ -565,7 +759,7 @@ translate_key :: proc(w: ^X11_Window, ev: ^xlib.XKeyEvent, pressed: bool) -> Key
 	} else if ksv >= 0x20 && ksv < 0x80 {
 		encode_utf8(info.text[:], &info.text_len, u32(ksv))
 	}
-	return info
+	return info, ime_commit
 }
 
 // ------------------------------------------------------------ clipboard
@@ -693,6 +887,21 @@ handle_selection_notify :: proc(w: ^X11_Window, ev: ^xlib.XSelectionEvent) {
 
 // ------------------------------------------------------------ event pump
 
+@(private = "file")
+x11_flush_preedit :: proc(xw: ^X11_Window, w: ^Window) {
+	if !xw.preedit_dirty {
+		return
+	}
+	xw.preedit_dirty = false
+	ev := Event{kind = .Ime_Preedit}
+	n := min(xw.preedit_len, len(ev.text))
+	for i in 0 ..< n {
+		ev.text[i] = xw.preedit[i]
+	}
+	ev.text_len = n
+	append(&w.events, ev)
+}
+
 // x11_pump drains all pending X events into w.events, updating cached window
 // size and serving clipboard requests internally.
 x11_pump :: proc(w: ^Window) {
@@ -705,14 +914,25 @@ x11_pump :: proc(w: ^Window) {
 		xlib.NextEvent(xw.dpy, &ev)
 		// Let the input method consume keys it is composing.
 		if xw.ic != nil && xlib.FilterEvent(&ev, xw.win) {
+			x11_flush_preedit(xw, w)
 			continue
 		}
+		x11_flush_preedit(xw, w)
 		#partial switch ev.type {
 		case .KeyPress:
-			info := translate_key(xw, &ev.xkey, true)
-			append(&w.events, Event{kind = .Key, key = info, mods = info.mods})
+			info, ime_commit := translate_key(xw, &ev.xkey, true)
+			if ime_commit && info.text_len > 0 {
+				ev := Event{kind = .Ime_Commit}
+				ev.text_len = min(info.text_len, len(ev.text))
+				for i in 0 ..< ev.text_len {
+					ev.text[i] = info.text[i]
+				}
+				append(&w.events, ev)
+			} else {
+				append(&w.events, Event{kind = .Key, key = info, mods = info.mods})
+			}
 		case .KeyRelease:
-			info := translate_key(xw, &ev.xkey, false)
+			info, _ := translate_key(xw, &ev.xkey, false)
 			append(&w.events, Event{kind = .Key, key = info, mods = info.mods})
 		case .ButtonPress:
 			b := &ev.xbutton
@@ -774,6 +994,7 @@ x11_pump :: proc(w: ^Window) {
 		case .MappingNotify:
 			xlib.RefreshKeyboardMapping(&ev.xmapping)
 		}
+		x11_flush_preedit(xw, w)
 	}
 }
 

@@ -242,9 +242,10 @@ uses `zwp_text_input_manager_v3` / `zwp_text_input_v3`: it enables the input
 method on keyboard focus, reports the text cursor rectangle on every redraw,
 shows preedit text inline at the cursor, and sends committed UTF-8 text to the
 shell or the search overlay. The X11 backend opens an XIM input context with
-`XIMPreeditNothing | XIMStatusNothing` and reads committed UTF-8 text through
-`Xutf8LookupString`, falling back to `XLookupString` when no input method is
-available.
+`XIMPreeditCallbacks | XIMStatusNothing`, converts XIM preedit draw callbacks
+to inline preedit events, and reads committed UTF-8 text through
+`Xutf8LookupString`, falling back to an input method with its own preedit
+window or plain `XLookupString` when callbacks are unavailable.
 
 ## Session daemon
 
@@ -282,8 +283,6 @@ protocol codecs, and window backend preference and dispatch guards.
 ## Known limitations
 
 - Opacity is ignored on Wayland because there is no core opacity protocol.
-- Wayland IME support uses text-input-unstable-v3; X11 IME support uses XIM
-  committed text. Preedit rendering in Doggy is only wired for Wayland.
 - The kitty keyboard implementation covers flags 1 and 8 for printable keys
   and basic functional keys. Event type, alternate key, and associated text
   reporting are not implemented.
