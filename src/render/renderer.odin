@@ -411,9 +411,23 @@ reshape_row :: proc(r: ^Renderer, cache: ^Row_Cache, line: []grid.Cell, cols: in
 			if int(sg.cluster) < len(r.run_cols) {
 				col_idx = r.run_cols[int(sg.cluster)]
 			}
+			gface := face
+			gglyph := sg.glyph
+			if gglyph == 0 && int(sg.cluster) < len(r.run_cps) {
+				cp := r.run_cps[int(sg.cluster)]
+				slot := font_fallback_face(r.font, cp)
+				if slot != 0 {
+					if ff := font_face_at(r.font, slot); ff != nil && ff.ft != nil {
+						if gid := ft_get_char_index(ff.ft, u64(cp)); gid != 0 {
+							gface = slot
+							gglyph = gid
+						}
+					}
+				}
+			}
 			append(&cache.glyphs, Row_Glyph{
-				face   = face,
-				glyph  = sg.glyph,
+				face   = gface,
+				glyph  = gglyph,
 				x      = pen + sg.x_offset,
 				cell_x = i32(col_idx),
 			})
@@ -713,7 +727,21 @@ renderer_render :: proc(r: ^Renderer, frame: ^Frame) {
 			if pen > limit {
 				break
 			}
-			g, gok := atlas_get(r.atlas, 0, sg.glyph)
+			gface: u8 = 0
+			gglyph := sg.glyph
+			if gglyph == 0 && int(sg.cluster) < len(r.run_cps) {
+				cp := r.run_cps[int(sg.cluster)]
+				slot := font_fallback_face(r.font, cp)
+				if slot != 0 {
+					if ff := font_face_at(r.font, slot); ff != nil && ff.ft != nil {
+						if gid := ft_get_char_index(ff.ft, u64(cp)); gid != 0 {
+							gface = slot
+							gglyph = gid
+						}
+					}
+				}
+			}
+			g, gok := atlas_get(r.atlas, gface, gglyph)
 			if gok && g.present && g.width > 0 && g.height > 0 {
 				pos := [2]f32{pen + sg.x_offset + g.bearing_x, box_y + font_baseline - g.bearing_y}
 				push_quad(r, pos, {g.width, g.height}, color_f4(ov.fg), {g.u0, g.v0, g.u1, g.v1})

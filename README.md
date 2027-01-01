@@ -10,8 +10,9 @@ repository.
 - Headless PTY and VT500 core (`src/pty`, `src/vt`, `src/grid`) with a packed
   16-byte cell, primary and alternate screens, scroll regions, and a ring
   buffer for scrollback.
-- FreeType and HarfBuzz font loading, dynamic glyph atlas, and a single draw
-  call instanced OpenGL 3.3 renderer (`src/render`, `shaders`).
+- FreeType and HarfBuzz font loading, dynamic glyph atlas, per script
+  fontconfig fallback faces for missing glyphs, and a single draw call
+  instanced OpenGL 3.3 renderer (`src/render`, `shaders`).
 - Native X11 and Wayland window backends (`src/window`). X11 uses GLX with an
   OpenGL 3.3 context and XIM input methods; Wayland uses xdg-shell, EGL with an
   OpenGL 3.3 context,   xkbcommon key translation, pointer themes, CLIPBOARD via
@@ -291,9 +292,8 @@ protocol codecs, and window backend preference and dispatch guards.
 - `window.decorations` is parsed and stored, but the window manager controls
   decorations on X11 and the compositor controls them on Wayland.
 - X11 opacity depends on a compositor that honors `_NET_WM_WINDOW_OPACITY`.
-- Glyph fallback uses the configured family and a small fixed fallback list.
-  Missing scripts render as replacement boxes when no system font covers
-  them.
+- Missing scripts render as replacement boxes when no installed system font
+  covers them.
 - OSC 52 clipboard writes received while a session is detached are dropped by
   the daemon because no window owns the clipboard at that time.
 - `vim`, `htop`, and `tmux` were not installed in the build environment, so

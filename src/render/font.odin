@@ -4,10 +4,12 @@
 // Font loading, FreeType rasterization support, and HarfBuzz shaping.
 //
 // Font loads regular, bold, italic, and bold italic faces for a family. Family
-// names are resolved through fontconfig with a small path fallback. Shaping
-// returns glyph ids and pixel advances in 26.6 scaled units divided by 64, so
-// the renderer can place ligature clusters directly from HarfBuzz results.
-// This module has no window or GL dependency and can be used headless.
+// names are resolved through fontconfig with a small path fallback. Code
+// points missing from the primary faces resolve to cached fontconfig fallback
+// faces stored after the four primary slots. Shaping returns glyph ids and
+// pixel advances in 26.6 scaled units divided by 64, so the renderer can place
+// ligature clusters directly from HarfBuzz results. This module has no window
+// or GL dependency and can be used headless.
 
 package render
 
@@ -224,6 +226,28 @@ foreign fc_lib {
 	fc_pattern_get_string :: proc(pat: rawptr, obj: cstring, n: i32, out: ^cstring) -> i32 ---
 	@(link_name = "FcPatternDestroy")
 	fc_pattern_destroy :: proc(pat: rawptr) ---
+	@(link_name = "FcPatternCreate")
+	fc_pattern_create :: proc() -> rawptr ---
+	@(link_name = "FcPatternAddCharSet")
+	fc_pattern_add_char_set :: proc(pat: rawptr, obj: cstring, cs: rawptr, append: i32) -> i32 ---
+	@(link_name = "FcPatternAddString")
+	fc_pattern_add_string :: proc(pat: rawptr, obj: cstring, str: cstring) -> i32 ---
+	@(link_name = "FcCharSetCreate")
+	fc_char_set_create :: proc() -> rawptr ---
+	@(link_name = "FcCharSetAddChar")
+	fc_char_set_add_char :: proc(cs: rawptr, ch: u32) -> i32 ---
+	@(link_name = "FcCharSetDestroy")
+	fc_char_set_destroy :: proc(cs: rawptr) ---
+	@(link_name = "FcFontSort")
+	fc_font_sort :: proc(config: rawptr, pat: rawptr, trim: i32, csp: rawptr, result: ^i32) -> ^Fc_Font_Set ---
+	@(link_name = "FcFontSetDestroy")
+	fc_font_set_destroy :: proc(set: ^Fc_Font_Set) ---
+}
+
+Fc_Font_Set :: struct {
+	nfont: i32,
+	sfont: i32,
+	fonts: [^]rawptr,
 }
 
 @(private = "file")
@@ -299,6 +323,10 @@ Font_Spec :: struct {
 Font :: struct {
 	lib:        FT_Library,
 	faces:      [4]Font_Face,
+	// fallback_faces holds system fonts loaded on demand for code points the
+	// primary family does not cover. Face slot 4 + i maps to fallback_faces[i].
+	fallback_faces: [dynamic]Font_Face,
+	fallback_map:   map[u32]u8,
 	px:         f32,
 	ascent:     f32,
 	descent:    f32,
@@ -323,6 +351,8 @@ font_init :: proc(f: ^Font, spec: Font_Spec) -> (ok: bool, err: string) {
 	}
 	f.px = spec.px
 	f.ligatures = spec.ligatures
+	f.fallback_faces = make([dynamic]Font_Face)
+	f.fallback_map = make(map[u32]u8)
 
 	reg_path := resolve_font_path(spec.family, "")
 	if len(reg_path) == 0 {
@@ -445,24 +475,138 @@ load_face :: proc(face: ^Font_Face, lib: FT_Library, path: string, px: f32) -> b
 	return true
 }
 
+@(private = "file")
+unload_face :: proc(face: ^Font_Face) {
+	if face.hb_font != nil {
+		hb_font_destroy(face.hb_font)
+	}
+	if face.hb_face != nil {
+		hb_face_destroy(face.hb_face)
+	}
+	if face.hb_blob != nil {
+		hb_blob_destroy(face.hb_blob)
+	}
+	if face.ft != nil {
+		ft_done_face(face.ft)
+	}
+	face^ = {}
+}
+
+// load_fallback_face asks fontconfig for fonts covering cp, preferring the
+// monospace family first, and returns the first face whose character map has
+// the code point.
+@(private = "file")
+load_fallback_face :: proc(f: ^Font, cp: u32) -> (result: Font_Face, ok: bool) {
+	if fc_config_cache == nil {
+		fc_config_cache = fc_init_load_config_and_fonts()
+	}
+	if fc_config_cache == nil {
+		return {}, false
+	}
+	pat := fc_pattern_create()
+	if pat == nil {
+		return {}, false
+	}
+	defer fc_pattern_destroy(pat)
+	cs := fc_char_set_create()
+	if cs == nil {
+		return {}, false
+	}
+	defer fc_char_set_destroy(cs)
+	fc_char_set_add_char(cs, cp)
+	fc_pattern_add_char_set(pat, "charset", cs, 0)
+	fc_pattern_add_string(pat, "family", "monospace")
+	fc_config_substitute(fc_config_cache, pat, 0)
+	fc_default_substitute(pat)
+	res: i32
+	set := fc_font_sort(fc_config_cache, pat, 1, nil, &res)
+	if set == nil {
+		return {}, false
+	}
+	defer fc_font_set_destroy(set)
+	for i in 0 ..< int(set.nfont) {
+		match := set.fonts[i]
+		if match == nil {
+			continue
+		}
+		out: cstring
+		if fc_pattern_get_string(match, "file", 0, &out) != 0 || out == nil {
+			continue
+		}
+		path := string(out)
+		if len(path) == 0 {
+			continue
+		}
+		ff: Font_Face
+		if !load_face(&ff, f.lib, path, f.px) {
+			continue
+		}
+		if ft_get_char_index(ff.ft, u64(cp)) != 0 {
+			return ff, true
+		}
+		unload_face(&ff)
+	}
+	return {}, false
+}
+
+// font_face_at returns the face slot for a primary or fallback face index, or
+// nil when the slot is not loaded. Missing primary faces fall back to slot 0.
+font_face_at :: proc(f: ^Font, idx: u8) -> ^Font_Face {
+	if f == nil {
+		return nil
+	}
+	if idx < 4 {
+		face := &f.faces[int(idx)]
+		if face.loaded {
+			return face
+		}
+		if f.faces[0].loaded {
+			return &f.faces[0]
+		}
+		return nil
+	}
+	fi := int(idx) - 4
+	if fi >= 0 && fi < len(f.fallback_faces) && f.fallback_faces[fi].loaded {
+		return &f.fallback_faces[fi]
+	}
+	return nil
+}
+
+// font_fallback_face returns the face slot covering cp, loading a system
+// fallback font through fontconfig on first use. Returns 0 if no font covers
+// the code point or the fallback cache is full.
+font_fallback_face :: proc(f: ^Font, cp: u32) -> u8 {
+	if f == nil || !f.valid || cp == 0 {
+		return 0
+	}
+	if slot, exists := f.fallback_map[cp]; exists {
+		return slot
+	}
+	if len(f.fallback_faces) >= 120 {
+		f.fallback_map[cp] = 0
+		return 0
+	}
+	ff, ok := load_fallback_face(f, cp)
+	if !ok {
+		f.fallback_map[cp] = 0
+		return 0
+	}
+	append(&f.fallback_faces, ff)
+	slot := u8(4 + len(f.fallback_faces) - 1)
+	f.fallback_map[cp] = slot
+	return slot
+}
+
 // font_destroy releases faces, HarfBuzz objects, and FreeType.
 font_destroy :: proc(f: ^Font) {
 	for i in 0 ..< 4 {
-		face := &f.faces[i]
-		if face.hb_font != nil {
-			hb_font_destroy(face.hb_font)
-		}
-		if face.hb_face != nil {
-			hb_face_destroy(face.hb_face)
-		}
-		if face.hb_blob != nil {
-			hb_blob_destroy(face.hb_blob)
-		}
-		if face.ft != nil {
-			ft_done_face(face.ft)
-		}
-		face^ = {}
+		unload_face(&f.faces[i])
 	}
+	for i in 0 ..< len(f.fallback_faces) {
+		unload_face(&f.fallback_faces[i])
+	}
+	delete(f.fallback_faces)
+	delete(f.fallback_map)
 	if f.shaping_buffer != nil {
 		hb_buffer_destroy(f.shaping_buffer)
 		f.shaping_buffer = nil

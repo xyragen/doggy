@@ -115,11 +115,10 @@ atlas_get :: proc(a: ^Atlas, face_idx: u8, glyph_id: u32) -> (g: Glyph, ok: bool
 	if cached, exists := a.glyphs[key]; exists {
 		return cached, true
 	}
-	idx := int(face_idx)
-	if idx < 0 || idx >= 4 || !a.font.faces[idx].loaded {
-		idx = 0
+	face := font_face_at(a.font, face_idx)
+	if face == nil || face.ft == nil {
+		return {}, false
 	}
-	face := &a.font.faces[idx]
 	if ft_load_glyph(face.ft, glyph_id, FT_LOAD_RENDER) != 0 || face.ft.glyph == nil {
 		return {}, false
 	}

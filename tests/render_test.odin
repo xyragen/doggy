@@ -99,3 +99,44 @@ test_atlas_rasterizes_glyphs :: proc(t: ^testing.T) {
 	u, v := render.atlas_solid_uv(&a)
 	testing.expect(t, u > 0 && v > 0)
 }
+
+@(test)
+test_font_fallback_covers_missing_script :: proc(t: ^testing.T) {
+	f: render.Font
+	ok, err := render.font_init(&f, render.Font_Spec{
+		family            = "monospace",
+		px                = 16,
+		cell_width_scale  = 1,
+		cell_height_scale = 1,
+		ligatures         = true,
+	})
+	if !ok {
+		testing.fail_now(t, err)
+	}
+	defer render.font_destroy(&f)
+
+	// Devanagari KA is not in the default monospace family but fontconfig
+	// resolves a system font for it when one is installed.
+	cp := u32(0x0915)
+	slot := render.font_fallback_face(&f, cp)
+	testing.expect(t, slot != 0, "fontconfig loaded a fallback face")
+	if slot == 0 {
+		return
+	}
+	testing.expect(t, slot >= 4, "fallback uses a dynamic face slot")
+	testing.expect_value(t, render.font_fallback_face(&f, cp), slot)
+	face := render.font_face_at(&f, slot)
+	testing.expect(t, face != nil && face.loaded, "fallback face loaded")
+	if face == nil {
+		return
+	}
+	gid := render.ft_get_char_index(face.ft, u64(cp))
+	testing.expect(t, gid != 0, "fallback face maps the code point")
+
+	a: render.Atlas
+	render.atlas_init(&a, &f, 512)
+	defer render.atlas_destroy(&a)
+	g, gok := render.atlas_get(&a, slot, gid)
+	testing.expect(t, gok, "fallback glyph rasterizes")
+	testing.expect(t, g.present && g.width > 0 && g.height > 0, "fallback glyph has pixels")
+}
