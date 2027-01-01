@@ -141,53 +141,6 @@ xdg_positioner_interface: Wl_Interface = Wl_Interface{"xdg_positioner", 7, 0, ni
 xdg_popup_interface: Wl_Interface = Wl_Interface{"xdg_popup", 7, 0, nil, 0, nil}
 
 @(private = "file")
-xdg_wm_base_get_xdg_surface_types := [2]^Wl_Interface{&xdg_surface_interface, &wl_surface_interface}
-
-@(private = "file")
-xdg_wm_base_requests := [4]Wl_Message{
-	{"destroy", "", nil},
-	{"create_positioner", "n", nil},
-	{"get_xdg_surface", "no", rawptr(&xdg_wm_base_get_xdg_surface_types[0])},
-	{"pong", "u", nil},
-}
-
-@(private = "file")
-xdg_wm_base_events := [1]Wl_Message{
-	{"ping", "u", nil},
-}
-
-@(private = "file")
-xdg_wm_base_interface: Wl_Interface = Wl_Interface{
-	"xdg_wm_base", 7,
-	4, rawptr(&xdg_wm_base_requests[0]),
-	1, rawptr(&xdg_wm_base_events[0]),
-}
-
-@(private = "file")
-xdg_surface_get_toplevel_types := [1]^Wl_Interface{&xdg_toplevel_interface}
-
-@(private = "file")
-xdg_surface_requests := [5]Wl_Message{
-	{"destroy", "", nil},
-	{"get_toplevel", "n", rawptr(&xdg_surface_get_toplevel_types[0])},
-	{"get_popup", "n?oo", nil},
-	{"set_window_geometry", "iiii", nil},
-	{"ack_configure", "u", nil},
-}
-
-@(private = "file")
-xdg_surface_events := [1]Wl_Message{
-	{"configure", "u", nil},
-}
-
-@(private = "file")
-xdg_surface_interface: Wl_Interface = Wl_Interface{
-	"xdg_surface", 7,
-	5, rawptr(&xdg_surface_requests[0]),
-	1, rawptr(&xdg_surface_events[0]),
-}
-
-@(private = "file")
 xdg_toplevel_seat_types := [1]^Wl_Interface{&wl_seat_interface}
 
 @(private = "file")
@@ -227,19 +180,50 @@ xdg_toplevel_interface: Wl_Interface = Wl_Interface{
 }
 
 @(private = "file")
-text_input_manager_get_types := [2]^Wl_Interface{&zwp_text_input_v3_interface, &wl_seat_interface}
+xdg_surface_get_toplevel_types := [1]^Wl_Interface{&xdg_toplevel_interface}
 
 @(private = "file")
-text_input_manager_requests := [2]Wl_Message{
+xdg_surface_requests := [5]Wl_Message{
 	{"destroy", "", nil},
-	{"get_text_input", "no", rawptr(&text_input_manager_get_types[0])},
+	{"get_toplevel", "n", rawptr(&xdg_surface_get_toplevel_types[0])},
+	{"get_popup", "n?oo", nil},
+	{"set_window_geometry", "iiii", nil},
+	{"ack_configure", "u", nil},
 }
 
 @(private = "file")
-zwp_text_input_manager_v3_interface: Wl_Interface = Wl_Interface{
-	"zwp_text_input_manager_v3", 2,
-	2, rawptr(&text_input_manager_requests[0]),
-	0, nil,
+xdg_surface_events := [1]Wl_Message{
+	{"configure", "u", nil},
+}
+
+@(private = "file")
+xdg_surface_interface: Wl_Interface = Wl_Interface{
+	"xdg_surface", 7,
+	5, rawptr(&xdg_surface_requests[0]),
+	1, rawptr(&xdg_surface_events[0]),
+}
+
+@(private = "file")
+xdg_wm_base_get_xdg_surface_types := [2]^Wl_Interface{&xdg_surface_interface, &wl_surface_interface}
+
+@(private = "file")
+xdg_wm_base_requests := [4]Wl_Message{
+	{"destroy", "", nil},
+	{"create_positioner", "n", nil},
+	{"get_xdg_surface", "no", rawptr(&xdg_wm_base_get_xdg_surface_types[0])},
+	{"pong", "u", nil},
+}
+
+@(private = "file")
+xdg_wm_base_events := [1]Wl_Message{
+	{"ping", "u", nil},
+}
+
+@(private = "file")
+xdg_wm_base_interface: Wl_Interface = Wl_Interface{
+	"xdg_wm_base", 7,
+	4, rawptr(&xdg_wm_base_requests[0]),
+	1, rawptr(&xdg_wm_base_events[0]),
 }
 
 @(private = "file")
@@ -281,45 +265,19 @@ zwp_text_input_v3_interface: Wl_Interface = Wl_Interface{
 }
 
 @(private = "file")
-primary_manager_create_source_types := [1]^Wl_Interface{&zwp_primary_selection_source_v1_interface}
+text_input_manager_get_types := [2]^Wl_Interface{&zwp_text_input_v3_interface, &wl_seat_interface}
 
 @(private = "file")
-primary_manager_get_device_types := [2]^Wl_Interface{&zwp_primary_selection_device_v1_interface, &wl_seat_interface}
-
-@(private = "file")
-primary_manager_requests := [3]Wl_Message{
+text_input_manager_requests := [2]Wl_Message{
 	{"destroy", "", nil},
-	{"create_source", "n", rawptr(&primary_manager_create_source_types[0])},
-	{"get_device", "no", rawptr(&primary_manager_get_device_types[0])},
+	{"get_text_input", "no", rawptr(&text_input_manager_get_types[0])},
 }
 
 @(private = "file")
-zwp_primary_selection_device_manager_v1_interface: Wl_Interface = Wl_Interface{
-	"zwp_primary_selection_device_manager_v1", 1,
-	3, rawptr(&primary_manager_requests[0]),
+zwp_text_input_manager_v3_interface: Wl_Interface = Wl_Interface{
+	"zwp_text_input_manager_v3", 2,
+	2, rawptr(&text_input_manager_requests[0]),
 	0, nil,
-}
-
-@(private = "file")
-primary_device_requests := [2]Wl_Message{
-	{"set_selection", "?ou", nil},
-	{"destroy", "", nil},
-}
-
-@(private = "file")
-primary_device_offer_types := [1]^Wl_Interface{&zwp_primary_selection_offer_v1_interface}
-
-@(private = "file")
-primary_device_events := [2]Wl_Message{
-	{"data_offer", "n", rawptr(&primary_device_offer_types[0])},
-	{"selection", "?o", nil},
-}
-
-@(private = "file")
-zwp_primary_selection_device_v1_interface: Wl_Interface = Wl_Interface{
-	"zwp_primary_selection_device_v1", 1,
-	2, rawptr(&primary_device_requests[0]),
-	2, rawptr(&primary_device_events[0]),
 }
 
 @(private = "file")
@@ -360,18 +318,47 @@ zwp_primary_selection_source_v1_interface: Wl_Interface = Wl_Interface{
 }
 
 @(private = "file")
-decoration_manager_get_decoration_types := [2]^Wl_Interface{&zxdg_toplevel_decoration_v1_interface, &xdg_toplevel_interface}
+primary_device_set_selection_types := [2]^Wl_Interface{&zwp_primary_selection_source_v1_interface, nil}
 
 @(private = "file")
-decoration_manager_requests := [2]Wl_Message{
+primary_device_requests := [2]Wl_Message{
+	{"set_selection", "?ou", rawptr(&primary_device_set_selection_types[0])},
 	{"destroy", "", nil},
-	{"get_toplevel_decoration", "no", rawptr(&decoration_manager_get_decoration_types[0])},
 }
 
 @(private = "file")
-zxdg_decoration_manager_v1_interface: Wl_Interface = Wl_Interface{
-	"zxdg_decoration_manager_v1", 2,
-	2, rawptr(&decoration_manager_requests[0]),
+primary_device_offer_types := [1]^Wl_Interface{&zwp_primary_selection_offer_v1_interface}
+
+@(private = "file")
+primary_device_events := [2]Wl_Message{
+	{"data_offer", "n", rawptr(&primary_device_offer_types[0])},
+	{"selection", "?o", rawptr(&primary_device_offer_types[0])},
+}
+
+@(private = "file")
+zwp_primary_selection_device_v1_interface: Wl_Interface = Wl_Interface{
+	"zwp_primary_selection_device_v1", 1,
+	2, rawptr(&primary_device_requests[0]),
+	2, rawptr(&primary_device_events[0]),
+}
+
+@(private = "file")
+primary_manager_create_source_types := [1]^Wl_Interface{&zwp_primary_selection_source_v1_interface}
+
+@(private = "file")
+primary_manager_get_device_types := [2]^Wl_Interface{&zwp_primary_selection_device_v1_interface, &wl_seat_interface}
+
+@(private = "file")
+primary_manager_requests := [3]Wl_Message{
+	{"create_source", "n", rawptr(&primary_manager_create_source_types[0])},
+	{"get_device", "no", rawptr(&primary_manager_get_device_types[0])},
+	{"destroy", "", nil},
+}
+
+@(private = "file")
+zwp_primary_selection_device_manager_v1_interface: Wl_Interface = Wl_Interface{
+	"zwp_primary_selection_device_manager_v1", 1,
+	3, rawptr(&primary_manager_requests[0]),
 	0, nil,
 }
 
@@ -392,6 +379,22 @@ zxdg_toplevel_decoration_v1_interface: Wl_Interface = Wl_Interface{
 	"zxdg_toplevel_decoration_v1", 2,
 	3, rawptr(&decoration_requests[0]),
 	1, rawptr(&decoration_events[0]),
+}
+
+@(private = "file")
+decoration_manager_get_decoration_types := [2]^Wl_Interface{&zxdg_toplevel_decoration_v1_interface, &xdg_toplevel_interface}
+
+@(private = "file")
+decoration_manager_requests := [2]Wl_Message{
+	{"destroy", "", nil},
+	{"get_toplevel_decoration", "no", rawptr(&decoration_manager_get_decoration_types[0])},
+}
+
+@(private = "file")
+zxdg_decoration_manager_v1_interface: Wl_Interface = Wl_Interface{
+	"zxdg_decoration_manager_v1", 2,
+	2, rawptr(&decoration_manager_requests[0]),
+	0, nil,
 }
 
 // ------------------------------------------------------------ requests
@@ -495,12 +498,12 @@ wl_data_offer_destroy :: proc "contextless" (offer: rawptr) {
 
 @(private = "file")
 wl_primary_selection_manager_create_source :: proc "contextless" (mgr: rawptr) -> rawptr {
-	return wl_proxy_marshal_flags(mgr, 1, &zwp_primary_selection_source_v1_interface, wl_proxy_get_version(mgr), 0, nil)
+	return wl_proxy_marshal_flags(mgr, 0, &zwp_primary_selection_source_v1_interface, wl_proxy_get_version(mgr), 0, nil)
 }
 
 @(private = "file")
 wl_primary_selection_manager_get_device :: proc "contextless" (mgr: rawptr, seat: rawptr) -> rawptr {
-	return wl_proxy_marshal_flags(mgr, 2, &zwp_primary_selection_device_v1_interface, wl_proxy_get_version(mgr), 0, nil, seat)
+	return wl_proxy_marshal_flags(mgr, 1, &zwp_primary_selection_device_v1_interface, wl_proxy_get_version(mgr), 0, nil, seat)
 }
 
 @(private = "file")
