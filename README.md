@@ -14,8 +14,9 @@ repository.
   call instanced OpenGL 3.3 renderer (`src/render`, `shaders`).
 - Native X11 and Wayland window backends (`src/window`). X11 uses GLX with an
   OpenGL 3.3 context and XIM input methods; Wayland uses xdg-shell, EGL with an
-  OpenGL 3.3 context, xkbcommon key translation, pointer themes, CLIPBOARD via
-  `wl_data_device`, and `zwp_text_input_v3` input methods. The backend is
+  OpenGL 3.3 context,   xkbcommon key translation, pointer themes, CLIPBOARD via
+  `wl_data_device`, PRIMARY via `zwp_primary_selection_device_manager_v1`,
+  and `zwp_text_input_v3` input methods. The backend is
   selected automatically with X11 as fallback, or forced with
   `DOGGY_BACKEND`.
 - UTF-8 text, wide characters, DEC line drawing charset, 256-color and 24-bit
@@ -218,11 +219,10 @@ or Shift is held. On the alternate screen with mode 1007 enabled, the wheel
 sends arrow keys instead. While history is active, a thin scrollbar thumb is
 drawn on the right edge.
 
-Ctrl+Shift+C or Ctrl+Insert copies selection text to CLIPBOARD. On X11, mouse
-selection also copies to PRIMARY on release, and middle click or Shift+Insert
-pastes PRIMARY; the Wayland backend has no PRIMARY selection and only supports
-CLIPBOARD copy and paste. Double-click selects a word and triple click selects
-the row. Dragging beyond the top or bottom edge scrolls the viewport.
+Ctrl+Shift+C or Ctrl+Insert copies selection text to CLIPBOARD. On both
+backends, mouse selection also copies to PRIMARY on release, and middle click
+or Shift+Insert pastes PRIMARY. Double-click selects a word and triple click
+selects the row. Dragging beyond the top or bottom edge scrolls the viewport.
 Ctrl+Shift+V pastes CLIPBOARD. Ctrl+click opens an `http://` or `https://` URL
 with `xdg-open`.
 New output arriving while the viewport is scrolled keeps the same history
@@ -276,11 +276,10 @@ protocol codecs, and window backend preference and dispatch guards.
 
 ## Known limitations
 
-- The Wayland backend covers CLIPBOARD but not the PRIMARY selection, does not
-  implement a decoration or window-control protocol (the compositor draws
-  decorations), and treats window resize requests as no-ops because the
-  compositor decides the toplevel size. Opacity is ignored on Wayland because
-  there is no core opacity protocol.
+- The Wayland backend does not implement a decoration or window-control
+  protocol (the compositor draws decorations), and treats window resize
+  requests as no-ops because the compositor decides the toplevel size.
+  Opacity is ignored on Wayland because there is no core opacity protocol.
 - Wayland IME support uses text-input-unstable-v3; X11 IME support uses XIM
   committed text. Preedit rendering in Doggy is only wired for Wayland.
 - The kitty keyboard implementation covers flags 1 and 8 for printable keys

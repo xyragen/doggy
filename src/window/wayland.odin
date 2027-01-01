@@ -3,8 +3,10 @@
 
 // Native Wayland window backend: wl_display connection, xdg shell toplevel,
 // EGL OpenGL 3.3 context over wl_egl_window, xkbcommon key translation,
-// pointer and wheel input, CLIPBOARD through wl_data_device, and text input
-// through zwp_text_input_manager_v3 (text input unstable v3).
+// pointer and wheel input, CLIPBOARD through wl_data_device, PRIMARY through
+// zwp_primary_selection_device_manager_v1, decorations through
+// zxdg_decoration_manager_v1, and text input through
+// zwp_text_input_manager_v3 (text input unstable v3).
 //
 // Requests are sent with wl_proxy_marshal_flags because all generated Wayland
 // client request helpers are static inline C functions. Core interface tables
@@ -269,6 +271,120 @@ zwp_text_input_v3_interface: Wl_Interface = Wl_Interface{
 	9, rawptr(&text_input_events[0]),
 }
 
+@(private = "file")
+primary_manager_create_source_types := [1]^Wl_Interface{&zwp_primary_selection_source_v1_interface}
+
+@(private = "file")
+primary_manager_get_device_types := [2]^Wl_Interface{&zwp_primary_selection_device_v1_interface, &wl_seat_interface}
+
+@(private = "file")
+primary_manager_requests := [3]Wl_Message{
+	{"destroy", "", nil},
+	{"create_source", "n", rawptr(&primary_manager_create_source_types[0])},
+	{"get_device", "no", rawptr(&primary_manager_get_device_types[0])},
+}
+
+@(private = "file")
+zwp_primary_selection_device_manager_v1_interface: Wl_Interface = Wl_Interface{
+	"zwp_primary_selection_device_manager_v1", 1,
+	3, rawptr(&primary_manager_requests[0]),
+	0, nil,
+}
+
+@(private = "file")
+primary_device_requests := [2]Wl_Message{
+	{"set_selection", "?ou", nil},
+	{"destroy", "", nil},
+}
+
+@(private = "file")
+primary_device_offer_types := [1]^Wl_Interface{&zwp_primary_selection_offer_v1_interface}
+
+@(private = "file")
+primary_device_events := [2]Wl_Message{
+	{"data_offer", "n", rawptr(&primary_device_offer_types[0])},
+	{"selection", "?o", nil},
+}
+
+@(private = "file")
+zwp_primary_selection_device_v1_interface: Wl_Interface = Wl_Interface{
+	"zwp_primary_selection_device_v1", 1,
+	2, rawptr(&primary_device_requests[0]),
+	2, rawptr(&primary_device_events[0]),
+}
+
+@(private = "file")
+primary_offer_requests := [2]Wl_Message{
+	{"receive", "sh", nil},
+	{"destroy", "", nil},
+}
+
+@(private = "file")
+primary_offer_events := [1]Wl_Message{
+	{"offer", "s", nil},
+}
+
+@(private = "file")
+zwp_primary_selection_offer_v1_interface: Wl_Interface = Wl_Interface{
+	"zwp_primary_selection_offer_v1", 1,
+	2, rawptr(&primary_offer_requests[0]),
+	1, rawptr(&primary_offer_events[0]),
+}
+
+@(private = "file")
+primary_source_requests := [2]Wl_Message{
+	{"offer", "s", nil},
+	{"destroy", "", nil},
+}
+
+@(private = "file")
+primary_source_events := [2]Wl_Message{
+	{"send", "sh", nil},
+	{"cancelled", "", nil},
+}
+
+@(private = "file")
+zwp_primary_selection_source_v1_interface: Wl_Interface = Wl_Interface{
+	"zwp_primary_selection_source_v1", 1,
+	2, rawptr(&primary_source_requests[0]),
+	2, rawptr(&primary_source_events[0]),
+}
+
+@(private = "file")
+decoration_manager_get_decoration_types := [2]^Wl_Interface{&zxdg_toplevel_decoration_v1_interface, &xdg_toplevel_interface}
+
+@(private = "file")
+decoration_manager_requests := [2]Wl_Message{
+	{"destroy", "", nil},
+	{"get_toplevel_decoration", "no", rawptr(&decoration_manager_get_decoration_types[0])},
+}
+
+@(private = "file")
+zxdg_decoration_manager_v1_interface: Wl_Interface = Wl_Interface{
+	"zxdg_decoration_manager_v1", 2,
+	2, rawptr(&decoration_manager_requests[0]),
+	0, nil,
+}
+
+@(private = "file")
+decoration_requests := [3]Wl_Message{
+	{"destroy", "", nil},
+	{"set_mode", "u", nil},
+	{"unset_mode", "", nil},
+}
+
+@(private = "file")
+decoration_events := [1]Wl_Message{
+	{"configure", "u", nil},
+}
+
+@(private = "file")
+zxdg_toplevel_decoration_v1_interface: Wl_Interface = Wl_Interface{
+	"zxdg_toplevel_decoration_v1", 2,
+	3, rawptr(&decoration_requests[0]),
+	1, rawptr(&decoration_events[0]),
+}
+
 // ------------------------------------------------------------ requests
 
 WL_MARSHAL_FLAG_DESTROY :: u32(1)
@@ -366,6 +482,96 @@ wl_data_offer_receive :: proc "contextless" (offer: rawptr, mime: cstring, fd: i
 @(private = "file")
 wl_data_offer_destroy :: proc "contextless" (offer: rawptr) {
 	wl_proxy_marshal_flags(offer, 2, nil, wl_proxy_get_version(offer), WL_MARSHAL_FLAG_DESTROY)
+}
+
+@(private = "file")
+wl_primary_selection_manager_create_source :: proc "contextless" (mgr: rawptr) -> rawptr {
+	return wl_proxy_marshal_flags(mgr, 1, &zwp_primary_selection_source_v1_interface, wl_proxy_get_version(mgr), 0, nil)
+}
+
+@(private = "file")
+wl_primary_selection_manager_get_device :: proc "contextless" (mgr: rawptr, seat: rawptr) -> rawptr {
+	return wl_proxy_marshal_flags(mgr, 2, &zwp_primary_selection_device_v1_interface, wl_proxy_get_version(mgr), 0, nil, seat)
+}
+
+@(private = "file")
+wl_primary_selection_device_set_selection :: proc "contextless" (dev: rawptr, source: rawptr, serial: u32) {
+	wl_proxy_marshal_flags(dev, 0, nil, wl_proxy_get_version(dev), 0, source, serial)
+}
+
+@(private = "file")
+wl_primary_selection_offer_receive :: proc "contextless" (offer: rawptr, mime: cstring, fd: i32) {
+	wl_proxy_marshal_flags(offer, 0, nil, wl_proxy_get_version(offer), 0, mime, fd)
+}
+
+@(private = "file")
+wl_primary_selection_offer_destroy :: proc "contextless" (offer: rawptr) {
+	wl_proxy_marshal_flags(offer, 1, nil, wl_proxy_get_version(offer), WL_MARSHAL_FLAG_DESTROY)
+}
+
+@(private = "file")
+wl_primary_selection_source_offer :: proc "contextless" (source: rawptr, mime: cstring) {
+	wl_proxy_marshal_flags(source, 0, nil, wl_proxy_get_version(source), 0, mime)
+}
+
+@(private = "file")
+wl_primary_selection_source_destroy :: proc "contextless" (source: rawptr) {
+	wl_proxy_marshal_flags(source, 1, nil, wl_proxy_get_version(source), WL_MARSHAL_FLAG_DESTROY)
+}
+
+@(private = "file")
+zxdg_decoration_manager_get_toplevel_decoration :: proc "contextless" (mgr: rawptr, toplevel: rawptr) -> rawptr {
+	return wl_proxy_marshal_flags(mgr, 1, &zxdg_toplevel_decoration_v1_interface, wl_proxy_get_version(mgr), 0, nil, toplevel)
+}
+
+@(private = "file")
+zxdg_toplevel_decoration_set_mode :: proc "contextless" (deco: rawptr, mode: u32) {
+	wl_proxy_marshal_flags(deco, 1, nil, wl_proxy_get_version(deco), 0, mode)
+}
+
+@(private = "file")
+zxdg_toplevel_decoration_destroy :: proc "contextless" (deco: rawptr) {
+	wl_proxy_marshal_flags(deco, 0, nil, wl_proxy_get_version(deco), WL_MARSHAL_FLAG_DESTROY)
+}
+
+@(private = "file")
+xdg_toplevel_set_max_size :: proc "contextless" (toplevel: rawptr, width, height: i32) {
+	wl_proxy_marshal_flags(toplevel, 7, nil, wl_proxy_get_version(toplevel), 0, width, height)
+}
+
+@(private = "file")
+xdg_toplevel_set_maximized :: proc "contextless" (toplevel: rawptr) {
+	wl_proxy_marshal_flags(toplevel, 9, nil, wl_proxy_get_version(toplevel), 0)
+}
+
+@(private = "file")
+xdg_toplevel_unset_maximized :: proc "contextless" (toplevel: rawptr) {
+	wl_proxy_marshal_flags(toplevel, 10, nil, wl_proxy_get_version(toplevel), 0)
+}
+
+@(private = "file")
+xdg_toplevel_set_fullscreen :: proc "contextless" (toplevel: rawptr) {
+	wl_proxy_marshal_flags(toplevel, 11, nil, wl_proxy_get_version(toplevel), 0, nil)
+}
+
+@(private = "file")
+xdg_toplevel_unset_fullscreen :: proc "contextless" (toplevel: rawptr) {
+	wl_proxy_marshal_flags(toplevel, 12, nil, wl_proxy_get_version(toplevel), 0)
+}
+
+@(private = "file")
+xdg_toplevel_set_minimized :: proc "contextless" (toplevel: rawptr) {
+	wl_proxy_marshal_flags(toplevel, 13, nil, wl_proxy_get_version(toplevel), 0)
+}
+
+@(private = "file")
+xdg_toplevel_move :: proc "contextless" (toplevel: rawptr, seat: rawptr, serial: u32) {
+	wl_proxy_marshal_flags(toplevel, 5, nil, wl_proxy_get_version(toplevel), 0, seat, serial)
+}
+
+@(private = "file")
+xdg_toplevel_resize :: proc "contextless" (toplevel: rawptr, seat: rawptr, serial: u32, edges: u32) {
+	wl_proxy_marshal_flags(toplevel, 6, nil, wl_proxy_get_version(toplevel), 0, seat, serial, edges)
 }
 
 @(private = "file")
@@ -518,6 +724,24 @@ Xdg_Toplevel_Listener :: struct {
 	wm_capabilities:   #type proc "c" (data: rawptr, toplevel: rawptr, capabilities: rawptr),
 }
 
+Primary_Device_Listener :: struct {
+	data_offer: #type proc "c" (data: rawptr, dev: rawptr, id: rawptr),
+	selection:  #type proc "c" (data: rawptr, dev: rawptr, id: rawptr),
+}
+
+Primary_Offer_Listener :: struct {
+	offer: #type proc "c" (data: rawptr, offer: rawptr, mime: cstring),
+}
+
+Primary_Source_Listener :: struct {
+	send:      #type proc "c" (data: rawptr, source: rawptr, mime: cstring, fd: i32),
+	cancelled: #type proc "c" (data: rawptr, source: rawptr),
+}
+
+Decoration_Listener :: struct {
+	configure: #type proc "c" (data: rawptr, deco: rawptr, mode: u32),
+}
+
 Text_Input_Listener :: struct {
 	enter:                   #type proc "c" (data: rawptr, ti: rawptr, surface: rawptr),
 	leave:                   #type proc "c" (data: rawptr, ti: rawptr, surface: rawptr),
@@ -554,6 +778,10 @@ Wayland_Window :: struct {
 	pointer:             rawptr,
 	data_device_manager: rawptr,
 	data_device:         rawptr,
+	primary_manager:     rawptr,
+	primary_device:      rawptr,
+	decoration_manager:  rawptr,
+	decoration:          rawptr,
 	text_input_manager:  rawptr,
 	text_input:          rawptr,
 	surface:             rawptr,
@@ -599,6 +827,17 @@ Wayland_Window :: struct {
 	offer_mimes:              u32,
 	sources:                  [8]rawptr,
 	source_count:             int,
+	primary_out:              [dynamic]u8,
+	primary_in:               [dynamic]u8,
+	primary_ready:            bool,
+	primary_event_pending:    bool,
+	primary_offer:            rawptr,
+	primary_offer_pending:    rawptr,
+	primary_offer_mimes:      u32,
+	primary_sources:          [8]rawptr,
+	primary_source_count:     int,
+	decorations_requested:    bool,
+	resize_to_apply:          bool,
 
 	// IME state.
 	ime_rect:            [4]i32,
@@ -623,6 +862,10 @@ Wayland_Window :: struct {
 	data_device_listener: Data_Device_Listener,
 	data_offer_listener:  Data_Offer_Listener,
 	data_source_listener: Data_Source_Listener,
+	primary_device_listener: Primary_Device_Listener,
+	primary_offer_listener:  Primary_Offer_Listener,
+	primary_source_listener: Primary_Source_Listener,
+	decoration_listener:  Decoration_Listener,
 	xdg_wm_base_listener: Xdg_Wm_Base_Listener,
 	xdg_surface_listener: Xdg_Surface_Listener,
 	xdg_toplevel_listener: Xdg_Toplevel_Listener,
@@ -731,6 +974,10 @@ registry_global :: proc "c" (data: rawptr, registry: rawptr, name: u32, iface: c
 		}
 	} else if cstr_eq(iface, "wl_data_device_manager") {
 		ww.data_device_manager = wl_registry_bind(registry, name, &wl_data_device_manager_interface, "wl_data_device_manager", min(version, 3))
+	} else if cstr_eq(iface, "zwp_primary_selection_device_manager_v1") {
+		ww.primary_manager = wl_registry_bind(registry, name, &zwp_primary_selection_device_manager_v1_interface, "zwp_primary_selection_device_manager_v1", min(version, 1))
+	} else if cstr_eq(iface, "zxdg_decoration_manager_v1") {
+		ww.decoration_manager = wl_registry_bind(registry, name, &zxdg_decoration_manager_v1_interface, "zxdg_decoration_manager_v1", min(version, 2))
 	} else if cstr_eq(iface, "zwp_text_input_manager_v3") {
 		ww.text_input_manager = wl_registry_bind(registry, name, &zwp_text_input_manager_v3_interface, "zwp_text_input_manager_v3", min(version, 1))
 	}
@@ -1104,6 +1351,87 @@ data_source_action :: proc "c" (data: rawptr, source: rawptr, action: u32) {
 }
 
 @(private = "file")
+primary_device_data_offer :: proc "c" (data: rawptr, dev: rawptr, id: rawptr) {
+	w := cast(^Window)data
+	ww := w.wl
+	if id == nil {
+		return
+	}
+	wl_proxy_add_listener(id, &ww.primary_offer_listener, data)
+	if ww.primary_offer_pending != nil && ww.primary_offer_pending != id {
+		wl_primary_selection_offer_destroy(ww.primary_offer_pending)
+	}
+	ww.primary_offer_pending = id
+	ww.primary_offer_mimes = 0
+}
+
+@(private = "file")
+primary_device_selection :: proc "c" (data: rawptr, dev: rawptr, id: rawptr) {
+	w := cast(^Window)data
+	ww := w.wl
+	old := ww.primary_offer
+	ww.primary_offer = id
+	if old != nil && old != id {
+		wl_primary_selection_offer_destroy(old)
+	}
+	if id == nil {
+		ww.primary_offer_mimes = 0
+	}
+}
+
+@(private = "file")
+primary_offer_offer :: proc "c" (data: rawptr, offer: rawptr, mime: cstring) {
+	w := cast(^Window)data
+	ww := w.wl
+	if cstr_eq(mime, "text/plain;charset=utf-8") || cstr_eq(mime, "text/plain;charset=UTF-8") {
+		ww.primary_offer_mimes |= MIME_UTF8_CHARSET
+	} else if cstr_eq(mime, "UTF8_STRING") {
+		ww.primary_offer_mimes |= MIME_UTF8_STRING
+	} else if cstr_eq(mime, "text/plain") {
+		ww.primary_offer_mimes |= MIME_TEXT_PLAIN
+	} else if cstr_eq(mime, "STRING") {
+		ww.primary_offer_mimes |= MIME_STRING
+	}
+}
+
+@(private = "file")
+primary_source_send :: proc "c" (data: rawptr, source: rawptr, mime: cstring, fd: i32) {
+	w := cast(^Window)data
+	ww := w.wl
+	sys.write_all(fd, ww.primary_out[:])
+	sys.close(fd)
+}
+
+@(private = "file")
+primary_source_cancelled :: proc "c" (data: rawptr, source: rawptr) {
+	w := cast(^Window)data
+	ww := w.wl
+	if source == nil {
+		return
+	}
+	for i in 0 ..< ww.primary_source_count {
+		if ww.primary_sources[i] == source {
+			for j in i ..< ww.primary_source_count - 1 {
+				ww.primary_sources[j] = ww.primary_sources[j + 1]
+			}
+			ww.primary_source_count -= 1
+			ww.primary_sources[ww.primary_source_count] = nil
+			break
+		}
+	}
+	wl_primary_selection_source_destroy(source)
+}
+
+@(private = "file")
+decoration_configure :: proc "c" (data: rawptr, deco: rawptr, mode: u32) {
+	w := cast(^Window)data
+	ww := w.wl
+	// The compositor decides the effective mode; remember whether it is
+	// server side so no client decoration is drawn over it.
+	ww.decorations_requested = mode == 2
+}
+
+@(private = "file")
 xdg_wm_base_ping :: proc "c" (data: rawptr, wm: rawptr, serial: u32) {
 	xdg_wm_base_pong(wm, serial)
 }
@@ -1120,6 +1448,12 @@ xdg_surface_configure :: proc "c" (data: rawptr, surface: rawptr, serial: u32) {
 			wl_egl_window_resize(ww.egl_window, w.width, w.height, 0, 0)
 		}
 		stage_event(ww, Event{kind = .Resize, width = w.width, height = w.height})
+	}
+	if ww.resize_to_apply {
+		// Restore free resizing once the requested size has been applied.
+		ww.resize_to_apply = false
+		xdg_toplevel_set_min_size(ww.xdg_toplevel, 160, 100)
+		xdg_toplevel_set_max_size(ww.xdg_toplevel, 0, 0)
 	}
 	ww.pending_w = 0
 	ww.pending_h = 0
@@ -1308,6 +1642,16 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 		dnd_finished       = data_source_noop,
 		action             = data_source_action,
 	}
+	ww.primary_device_listener = Primary_Device_Listener{
+		data_offer = primary_device_data_offer,
+		selection  = primary_device_selection,
+	}
+	ww.primary_offer_listener = Primary_Offer_Listener{offer = primary_offer_offer}
+	ww.primary_source_listener = Primary_Source_Listener{
+		send      = primary_source_send,
+		cancelled = primary_source_cancelled,
+	}
+	ww.decoration_listener = Decoration_Listener{configure = decoration_configure}
 	ww.xdg_wm_base_listener = Xdg_Wm_Base_Listener{ping = xdg_wm_base_ping}
 	ww.xdg_surface_listener = Xdg_Surface_Listener{configure = xdg_surface_configure}
 	ww.xdg_toplevel_listener = Xdg_Toplevel_Listener{
@@ -1368,6 +1712,12 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 			wl_proxy_add_listener(ww.data_device, &ww.data_device_listener, w)
 		}
 	}
+	if ww.primary_manager != nil && ww.seat != nil {
+		ww.primary_device = wl_primary_selection_manager_get_device(ww.primary_manager, ww.seat)
+		if ww.primary_device != nil {
+			wl_proxy_add_listener(ww.primary_device, &ww.primary_device_listener, w)
+		}
+	}
 	if ww.text_input_manager != nil && ww.seat != nil {
 		ww.text_input = zwp_text_input_manager_v3_get_text_input(ww.text_input_manager, ww.seat)
 		if ww.text_input != nil {
@@ -1405,6 +1755,13 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 	xdg_toplevel_set_app_id(ww.xdg_toplevel, "doggy")
 	xdg_toplevel_set_min_size(ww.xdg_toplevel, 160, 100)
 	wl_set_title(ww, title)
+	if ww.decoration_manager != nil {
+		ww.decoration = zxdg_decoration_manager_get_toplevel_decoration(ww.decoration_manager, ww.xdg_toplevel)
+		if ww.decoration != nil {
+			wl_proxy_add_listener(ww.decoration, &ww.decoration_listener, w)
+			zxdg_toplevel_decoration_set_mode(ww.decoration, 2)
+		}
+	}
 
 	// Ask the compositor for the initial configure before creating EGL state
 	// that depends on the final size.
@@ -1519,9 +1876,34 @@ wl_set_title :: proc(ww: ^Wayland_Window, title: string) {
 	wl_display_flush(ww.display)
 }
 
-// wl_resize_request is a no-op: Wayland clients cannot set the toplevel size,
-// the compositor decides it through configure events.
+// wl_set_decorations asks the compositor for server side decorations when
+// enabled, or client side when disabled. Without xdg-decoration support the
+// compositor keeps control and the request is ignored.
+wl_set_decorations :: proc(w: ^Window, enabled: bool) {
+	ww := w.wl
+	if ww == nil || ww.decoration == nil {
+		return
+	}
+	mode: u32 = 2 if enabled else 1
+	zxdg_toplevel_decoration_set_mode(ww.decoration, mode)
+	wl_display_flush(ww.display)
+}
+
+// wl_resize_request asks for a new toplevel size. Wayland has no direct
+// client resize request, so the toplevel constraints are pinned to the
+// requested size until the compositor answers with a configure, then restored
+// to the normal minimum so the user can resize freely again.
 wl_resize_request :: proc(w: ^Window, width, height: i32) {
+	ww := w.wl
+	if ww == nil || ww.xdg_toplevel == nil {
+		return
+	}
+	nw := max(width, 160)
+	nh := max(height, 100)
+	ww.resize_to_apply = true
+	xdg_toplevel_set_min_size(ww.xdg_toplevel, nw, nh)
+	xdg_toplevel_set_max_size(ww.xdg_toplevel, nw, nh)
+	wl_display_flush(ww.display)
 }
 
 wl_swap :: proc(w: ^Window) {
@@ -1532,13 +1914,73 @@ wl_swap :: proc(w: ^Window) {
 	egl.SwapBuffers(ww.egl_display, ww.egl_surface)
 }
 
+@(private = "file")
+pick_mime :: proc(mimes: u32) -> (mime: cstring, ok: bool) {
+	if mimes & MIME_UTF8_CHARSET != 0 {
+		return "text/plain;charset=utf-8", true
+	} else if mimes & MIME_UTF8_STRING != 0 {
+		return "UTF8_STRING", true
+	} else if mimes & MIME_TEXT_PLAIN != 0 {
+		return "text/plain", true
+	} else if mimes & MIME_STRING != 0 {
+		return "STRING", true
+	}
+	return nil, false
+}
+
+@(private = "file")
+read_selection_pipe :: proc(fd: i32, out: ^[dynamic]u8) {
+	clear(out)
+	buf: [4096]u8
+	for {
+		pfd: [1]sys.Pollfd
+		pfd[0] = sys.Pollfd{fd = fd, events = sys.POLLIN}
+		if sys.poll(&pfd[0], 1, 2000) <= 0 {
+			break
+		}
+		n := sys.read(fd, &buf[0], uint(len(buf)))
+		if n <= 0 {
+			break
+		}
+		if len(out) + int(n) > 16 * 1024 * 1024 {
+			break
+		}
+		for i in 0 ..< int(n) {
+			append(out, buf[i])
+		}
+	}
+}
+
 wl_set_clipboard :: proc(w: ^Window, data: []u8, primary: bool) {
 	ww := w.wl
-	if ww == nil || ww.display == nil || ww.data_device_manager == nil || ww.data_device == nil {
+	if ww == nil || ww.display == nil {
 		return
 	}
 	if primary {
-		// Core Wayland has no PRIMARY selection protocol in use here.
+		if ww.primary_manager == nil || ww.primary_device == nil {
+			return
+		}
+		clear(&ww.primary_out)
+		for b in data {
+			append(&ww.primary_out, b)
+		}
+		src := wl_primary_selection_manager_create_source(ww.primary_manager)
+		if src == nil {
+			return
+		}
+		wl_proxy_add_listener(src, &ww.primary_source_listener, w)
+		for mime in ([4]cstring{"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING"}) {
+			wl_primary_selection_source_offer(src, mime)
+		}
+		if ww.primary_source_count < len(ww.primary_sources) {
+			ww.primary_sources[ww.primary_source_count] = src
+			ww.primary_source_count += 1
+		}
+		wl_primary_selection_device_set_selection(ww.primary_device, src, ww.serial)
+		wl_display_flush(ww.display)
+		return
+	}
+	if ww.data_device_manager == nil || ww.data_device == nil {
 		return
 	}
 	clear(&ww.clipboard_out)
@@ -1566,22 +2008,39 @@ wl_request_clipboard :: proc(w: ^Window, primary: bool) {
 	if ww == nil || ww.display == nil {
 		return
 	}
+	if primary {
+		ww.primary_ready = false
+		ww.primary_event_pending = false
+		if ww.primary_offer == nil || ww.primary_offer_mimes == 0 {
+			return
+		}
+		mime, ok := pick_mime(ww.primary_offer_mimes)
+		if !ok {
+			return
+		}
+		fds: [2]i32
+		if sys.pipe(&fds) != 0 {
+			return
+		}
+		wl_primary_selection_offer_receive(ww.primary_offer, mime, fds[1])
+		sys.close(fds[1])
+		wl_display_flush(ww.display)
+		read_selection_pipe(fds[0], &ww.primary_in)
+		sys.close(fds[0])
+		if len(ww.primary_in) > 0 {
+			ww.primary_ready = true
+			ww.primary_event_pending = true
+		}
+		return
+	}
 	ww.clipboard_waiting = false
 	ww.clipboard_ready = false
 	ww.clipboard_event_pending = false
-	if primary || ww.offer == nil || ww.offer_mimes == 0 {
+	if ww.offer == nil || ww.offer_mimes == 0 {
 		return
 	}
-	mime: cstring
-	if ww.offer_mimes & MIME_UTF8_CHARSET != 0 {
-		mime = "text/plain;charset=utf-8"
-	} else if ww.offer_mimes & MIME_UTF8_STRING != 0 {
-		mime = "UTF8_STRING"
-	} else if ww.offer_mimes & MIME_TEXT_PLAIN != 0 {
-		mime = "text/plain"
-	} else if ww.offer_mimes & MIME_STRING != 0 {
-		mime = "STRING"
-	} else {
+	mime, ok := pick_mime(ww.offer_mimes)
+	if !ok {
 		return
 	}
 	fds: [2]i32
@@ -1592,26 +2051,7 @@ wl_request_clipboard :: proc(w: ^Window, primary: bool) {
 	wl_data_offer_receive(ww.offer, mime, fds[1])
 	sys.close(fds[1])
 	wl_display_flush(ww.display)
-
-	clear(&ww.clipboard_in)
-	buf: [4096]u8
-	for {
-		pfd: [1]sys.Pollfd
-		pfd[0] = sys.Pollfd{fd = fds[0], events = sys.POLLIN}
-		if sys.poll(&pfd[0], 1, 2000) <= 0 {
-			break
-		}
-		n := sys.read(fds[0], &buf[0], uint(len(buf)))
-		if n <= 0 {
-			break
-		}
-		if len(ww.clipboard_in) + int(n) > 16 * 1024 * 1024 {
-			break
-		}
-		for i in 0 ..< int(n) {
-			append(&ww.clipboard_in, buf[i])
-		}
-	}
+	read_selection_pipe(fds[0], &ww.clipboard_in)
 	sys.close(fds[0])
 	ww.clipboard_waiting = false
 	if len(ww.clipboard_in) > 0 {
@@ -1622,11 +2062,18 @@ wl_request_clipboard :: proc(w: ^Window, primary: bool) {
 
 wl_take_clipboard :: proc(w: ^Window) -> ([]u8, bool) {
 	ww := w.wl
-	if ww == nil || !ww.clipboard_ready {
+	if ww == nil {
 		return nil, false
 	}
-	ww.clipboard_ready = false
-	return ww.clipboard_in[:], true
+	if ww.clipboard_ready {
+		ww.clipboard_ready = false
+		return ww.clipboard_in[:], true
+	}
+	if ww.primary_ready {
+		ww.primary_ready = false
+		return ww.primary_in[:], true
+	}
+	return nil, false
 }
 
 wl_set_ime_cursor :: proc(w: ^Window, x, y, width, height: i32) {
@@ -1694,6 +2141,10 @@ wl_pump :: proc(w: ^Window) {
 		ww.clipboard_event_pending = false
 		append(&w.events, Event{kind = .Clipboard})
 	}
+	if ww.primary_event_pending {
+		ww.primary_event_pending = false
+		append(&w.events, Event{kind = .Clipboard})
+	}
 }
 
 @(private = "file")
@@ -1733,6 +2184,34 @@ wl_teardown :: proc(ww: ^Wayland_Window) {
 	if ww.text_input_manager != nil {
 		wl_proxy_destroy(ww.text_input_manager)
 		ww.text_input_manager = nil
+	}
+	if ww.decoration != nil {
+		zxdg_toplevel_decoration_destroy(ww.decoration)
+		ww.decoration = nil
+	}
+	if ww.decoration_manager != nil {
+		wl_proxy_destroy(ww.decoration_manager)
+		ww.decoration_manager = nil
+	}
+	for ww.primary_source_count > 0 {
+		ww.primary_source_count -= 1
+		if ww.primary_sources[ww.primary_source_count] != nil {
+			wl_primary_selection_source_destroy(ww.primary_sources[ww.primary_source_count])
+			ww.primary_sources[ww.primary_source_count] = nil
+		}
+	}
+	if ww.primary_offer != nil {
+		wl_primary_selection_offer_destroy(ww.primary_offer)
+		ww.primary_offer = nil
+	}
+	ww.primary_offer_pending = nil
+	if ww.primary_device != nil {
+		wl_proxy_destroy(ww.primary_device)
+		ww.primary_device = nil
+	}
+	if ww.primary_manager != nil {
+		wl_proxy_destroy(ww.primary_manager)
+		ww.primary_manager = nil
 	}
 	for ww.source_count > 0 {
 		ww.source_count -= 1
@@ -1817,6 +2296,8 @@ wl_teardown :: proc(ww: ^Wayland_Window) {
 	}
 	delete(ww.clipboard_out)
 	delete(ww.clipboard_in)
+	delete(ww.primary_out)
+	delete(ww.primary_in)
 }
 
 wl_destroy :: proc(ww: ^Wayland_Window) {
