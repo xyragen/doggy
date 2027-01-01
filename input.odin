@@ -307,6 +307,60 @@ write_kitty_csi_u :: proc(
 	strings.write_byte(b, 'u')
 }
 
+// is_modifier_key reports keysyms that only change keyboard state and must not
+// be typed as Unicode text.
+@(private = "file")
+is_modifier_key :: proc(ks: u64) -> bool {
+	switch ks {
+	case 0xFFE1 ..= 0xFFEE, 0xFF14, 0xFF7F, 0xFE03, 0xFE11, 0xFF7E:
+		return true
+	}
+	return false
+}
+
+// kitty_modifier_key maps modifier and lock keysyms to kitty functional key
+// codes for flag 8.
+@(private = "file")
+kitty_modifier_key :: proc(ks: u64) -> u32 {
+	switch ks {
+	case 0xFFE1:
+		return 57441 // left shift
+	case 0xFFE2:
+		return 57447 // right shift
+	case 0xFFE3:
+		return 57442 // left control
+	case 0xFFE4:
+		return 57448 // right control
+	case 0xFFE5:
+		return 57358 // caps lock
+	case 0xFFE7:
+		return 57446 // left meta
+	case 0xFFE8:
+		return 57452 // right meta
+	case 0xFFE9:
+		return 57443 // left alt
+	case 0xFFEA:
+		return 57449 // right alt
+	case 0xFFEB:
+		return 57444 // left super
+	case 0xFFEC:
+		return 57450 // right super
+	case 0xFFED:
+		return 57445 // left hyper
+	case 0xFFEE:
+		return 57451 // right hyper
+	case 0xFF14:
+		return 57359 // scroll lock
+	case 0xFF7F:
+		return 57360 // num lock
+	case 0xFE03:
+		return 57453 // iso level3 shift
+	case 0xFE11:
+		return 57454 // iso level5 shift
+	}
+	return 0
+}
+
 // encode_key turns a key event into the byte sequence expected by the child,
 // honoring cursor key mode, xterm modifiers, and kitty keyboard flags 1, 2,
 // 4, 8, and 16. Release events encode only when flag 2 is active.
@@ -321,6 +375,15 @@ encode_key :: proc(t: ^vt.Terminal, info: window.Key_Info) -> string {
 	}
 	release := ev == 3 || !info.pressed
 	all_keys := kitty & 8 != 0
+
+	if is_modifier_key(ks) {
+		if all_keys && (!release || kitty & 2 != 0) {
+			if code := kitty_modifier_key(ks); code != 0 {
+				write_kitty_csi_u(&b, code, mod, ev, kitty, 0, 0, nil)
+			}
+		}
+		return strings.to_string(b)
+	}
 
 	if write_functional(&b, ks, mod, t.cursor_keys_app, kitty, ev) {
 		if release && kitty & 2 == 0 {

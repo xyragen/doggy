@@ -157,3 +157,31 @@ test_kitty_keyboard_encoding_flags :: proc(t: ^testing.T) {
 	defer delete(s13)
 	testing.expect_value(t, s13, "\x1b[27;1:3u")
 }
+
+@(test)
+test_modifier_keys_are_not_typed_as_text :: proc(t: ^testing.T) {
+	// Bare modifiers and lock keys must not leak as Unicode keysyms.
+	for ks in ([5]u64{0xFFE1, 0xFFE3, 0xFFE9, 0xFFE5, 0xFF7F}) {
+		s := encode_with_flags(0, window.Key_Info{keysym = ks, pressed = true})
+		testing.expect_value(t, s, "")
+		delete(s)
+	}
+
+	// Kitty flag 8 reports standalone modifiers as functional key events.
+	s := encode_with_flags(8, window.Key_Info{
+		keysym     = 0xFFE1,
+		mods       = window.Mods{shift = true},
+		pressed    = true,
+		event_type = 1,
+	})
+	defer delete(s)
+	testing.expect_value(t, s, "\x1b[57441;2u")
+
+	r := encode_with_flags(8 | 2, window.Key_Info{
+		keysym     = 0xFFE1,
+		pressed    = false,
+		event_type = 3,
+	})
+	defer delete(r)
+	testing.expect_value(t, r, "\x1b[57441;1:3u")
+}
