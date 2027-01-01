@@ -126,7 +126,7 @@ mod_param :: proc(info: window.Key_Info) -> int {
 }
 
 @(private = "file")
-write_functional :: proc(b: ^strings.Builder, ks: u64, mod: int, app_cursor: bool) -> bool {
+write_functional :: proc(b: ^strings.Builder, ks: u64, mod: int, app_cursor: bool, kitty: u32, event_type: u8) -> bool {
 	arrow_final: u8 = 0
 	switch ks {
 	case 0xFF51:
@@ -142,9 +142,14 @@ write_functional :: proc(b: ^strings.Builder, ks: u64, mod: int, app_cursor: boo
 	case 0xFF57:
 		arrow_final = 'F'
 	}
+	ev_report := kitty & 2 != 0
 	if arrow_final != 0 {
-		if mod > 1 {
-			fmt.sbprintf(b, "\x1b[1;%d%c", mod, arrow_final)
+		if mod > 1 || ev_report {
+			if ev_report {
+				fmt.sbprintf(b, "\x1b[1;%d:%d%c", mod, event_type, arrow_final)
+			} else {
+				fmt.sbprintf(b, "\x1b[1;%d%c", mod, arrow_final)
+			}
 		} else if app_cursor {
 			strings.write_string(b, "\x1bO")
 			strings.write_byte(b, arrow_final)
@@ -156,8 +161,12 @@ write_functional :: proc(b: ^strings.Builder, ks: u64, mod: int, app_cursor: boo
 	}
 	if ks >= 0xFFBE && ks <= 0xFFC1 {
 		final := u8('P' + u8(ks - 0xFFBE))
-		if mod > 1 {
-			fmt.sbprintf(b, "\x1b[1;%d%c", mod, final)
+		if mod > 1 || ev_report {
+			if ev_report {
+				fmt.sbprintf(b, "\x1b[1;%d:%d%c", mod, event_type, final)
+			} else {
+				fmt.sbprintf(b, "\x1b[1;%d%c", mod, final)
+			}
 		} else {
 			strings.write_string(b, "\x1bO")
 			strings.write_byte(b, final)
@@ -192,8 +201,12 @@ write_functional :: proc(b: ^strings.Builder, ks: u64, mod: int, app_cursor: boo
 		num = 24
 	}
 	if num != 0 {
-		if mod > 1 {
-			fmt.sbprintf(b, "\x1b[%d;%d~", num, mod)
+		if mod > 1 || ev_report {
+			if ev_report {
+				fmt.sbprintf(b, "\x1b[%d;%d:%d~", num, mod, event_type)
+			} else {
+				fmt.sbprintf(b, "\x1b[%d;%d~", num, mod)
+			}
 		} else {
 			fmt.sbprintf(b, "\x1b[%d~", num)
 		}
@@ -224,22 +237,105 @@ decode_first_utf8 :: proc(text: []u8) -> u32 {
 	return u32(b)
 }
 
-// encode_key turns a pressed key into the byte sequence expected by the
-// child, honoring cursor key mode, xterm modifiers, and kitty keyboard flags.
+// decode_utf8_cps extracts printable Unicode code points from UTF-8 text.
+@(private = "file")
+decode_utf8_cps :: proc(text: []u8, out: []u32) -> int {
+	n := 0
+	i := 0
+	for i < len(text) && n < len(out) {
+		b := text[i]
+		step := 1
+		if (b & 0xF8) == 0xF0 {
+			step = 4
+		} else if (b & 0xF0) == 0xE0 {
+			step = 3
+		} else if (b & 0xE0) == 0xC0 {
+			step = 2
+		}
+		if i + step > len(text) {
+			break
+		}
+		cp := decode_first_utf8(text[i:i + step])
+		i += step
+		if cp >= 0x20 && cp != 0x7F && !(cp >= 0x80 && cp <= 0x9F) {
+			out[n] = cp
+			n += 1
+		}
+	}
+	return n
+}
+
+@(private = "file")
+write_kitty_csi_u :: proc(
+	b: ^strings.Builder,
+	key_cp: u32,
+	mod: int,
+	event_type: u8,
+	kitty: u32,
+	shifted: u32,
+	base: u32,
+	text_cps: []u32,
+) {
+	fmt.sbprintf(b, "\x1b[%d", key_cp)
+	if kitty & 4 != 0 && (shifted != 0 || base != 0) {
+		if shifted != 0 {
+			fmt.sbprintf(b, ":%d", shifted)
+			if base != 0 {
+				fmt.sbprintf(b, ":%d", base)
+			}
+		} else {
+			fmt.sbprintf(b, "::%d", base)
+		}
+	}
+	include_event := kitty & 2 != 0
+	include_text := kitty & 16 != 0 && event_type != 3 && len(text_cps) > 0
+	if mod > 1 || include_event || include_text {
+		fmt.sbprintf(b, ";%d", mod)
+		if include_event {
+			fmt.sbprintf(b, ":%d", event_type)
+		}
+		if include_text {
+			strings.write_byte(b, ';')
+			for cp, i in text_cps {
+				if i > 0 {
+					strings.write_byte(b, ':')
+				}
+				fmt.sbprintf(b, "%d", cp)
+			}
+		}
+	}
+	strings.write_byte(b, 'u')
+}
+
+// encode_key turns a key event into the byte sequence expected by the child,
+// honoring cursor key mode, xterm modifiers, and kitty keyboard flags 1, 2,
+// 4, 8, and 16. Release events encode only when flag 2 is active.
 encode_key :: proc(t: ^vt.Terminal, info: window.Key_Info) -> string {
 	b := strings.builder_make()
 	ks := info.keysym
 	mod := mod_param(info)
 	kitty := t.kitty_flags
+	ev := info.event_type
+	if ev == 0 {
+		ev = 1 if info.pressed else 3
+	}
+	release := ev == 3 || !info.pressed
+	all_keys := kitty & 8 != 0
 
-	if write_functional(&b, ks, mod, t.cursor_keys_app) {
+	if write_functional(&b, ks, mod, t.cursor_keys_app, kitty, ev) {
+		if release && kitty & 2 == 0 {
+			strings.builder_reset(&b)
+		}
 		return strings.to_string(b)
 	}
 
 	switch ks {
 	case 0xFF0D, 0xFF8D:
-		if kitty & 1 != 0 && mod > 1 {
-			fmt.sbprintf(&b, "\x1b[13;%du", mod)
+		if release && !all_keys {
+			return strings.to_string(b)
+		}
+		if all_keys || (kitty & 1 != 0 && mod > 1) {
+			write_kitty_csi_u(&b, 13, mod, ev, kitty, 0, 0, nil)
 		} else {
 			if info.mods.alt {
 				strings.write_byte(&b, 0x1B)
@@ -248,8 +344,11 @@ encode_key :: proc(t: ^vt.Terminal, info: window.Key_Info) -> string {
 		}
 		return strings.to_string(b)
 	case 0xFF08:
-		if kitty & 1 != 0 && mod > 1 {
-			fmt.sbprintf(&b, "\x1b[127;%du", mod)
+		if release && !all_keys {
+			return strings.to_string(b)
+		}
+		if all_keys || (kitty & 1 != 0 && mod > 1) {
+			write_kitty_csi_u(&b, 127, mod, ev, kitty, 0, 0, nil)
 		} else {
 			if info.mods.alt {
 				strings.write_byte(&b, 0x1B)
@@ -262,21 +361,33 @@ encode_key :: proc(t: ^vt.Terminal, info: window.Key_Info) -> string {
 		}
 		return strings.to_string(b)
 	case 0xFF09:
-		if info.mods.shift {
+		if release && !all_keys {
+			return strings.to_string(b)
+		}
+		if all_keys {
+			write_kitty_csi_u(&b, 9, mod, ev, kitty, 0, 0, nil)
+		} else if info.mods.shift && !info.mods.ctrl && !info.mods.alt && !info.mods.super {
 			strings.write_string(&b, "\x1b[Z")
 		} else if kitty & 1 != 0 && mod > 1 {
-			fmt.sbprintf(&b, "\x1b[9;%du", mod)
+			write_kitty_csi_u(&b, 9, mod, ev, kitty, 0, 0, nil)
 		} else {
+			if info.mods.alt {
+				strings.write_byte(&b, 0x1B)
+			}
 			strings.write_byte(&b, '\t')
 		}
 		return strings.to_string(b)
 	case 0xFE20:
-		strings.write_string(&b, "\x1b[Z")
+		if all_keys {
+			write_kitty_csi_u(&b, 9, mod, ev, kitty, 0, 0, nil)
+		} else if !release {
+			strings.write_string(&b, "\x1b[Z")
+		}
 		return strings.to_string(b)
 	case 0xFF1B:
-		if kitty & 1 != 0 {
-			fmt.sbprintf(&b, "\x1b[27;%du", mod)
-		} else {
+		if all_keys || kitty & 1 != 0 {
+			write_kitty_csi_u(&b, 27, mod, ev, kitty, 0, 0, nil)
+		} else if !release {
 			if info.mods.alt {
 				strings.write_byte(&b, 0x1B)
 			}
@@ -302,13 +413,29 @@ encode_key :: proc(t: ^vt.Terminal, info: window.Key_Info) -> string {
 	}
 
 	modified := info.mods.ctrl || info.mods.alt || info.mods.super
-	want_kitty := (kitty & 8 != 0) || ((kitty & 1 != 0) && modified)
+	want_kitty := all_keys || ((kitty & 1 != 0) && modified)
+	if release && !want_kitty {
+		return strings.to_string(b)
+	}
 	if want_kitty {
-		if mod > 1 {
-			fmt.sbprintf(&b, "\x1b[%d;%du", cp, mod)
-		} else {
-			fmt.sbprintf(&b, "\x1b[%du", cp)
+		key_cp := info.unshifted
+		if key_cp == 0 {
+			key_cp = cp
 		}
+		shifted: u32 = 0
+		if info.mods.shift && info.shifted != 0 && info.shifted != key_cp {
+			shifted = info.shifted
+		}
+		base: u32 = 0
+		if info.base != 0 && info.base != key_cp {
+			base = info.base
+		}
+		text_cps: [8]u32
+		text_n := 0
+		if kitty & 16 != 0 && ev != 3 && !modified {
+			text_n = decode_utf8_cps(text, text_cps[:])
+		}
+		write_kitty_csi_u(&b, key_cp, mod, ev, kitty, shifted, base, text_cps[:text_n])
 		return strings.to_string(b)
 	}
 
@@ -378,7 +505,17 @@ write_utf8_builder :: proc(b: ^strings.Builder, cp: u32) {
 
 handle_key :: proc(a: ^App, ev: ^window.Event) {
 	info := ev.key
+	if info.event_type == 0 {
+		info.event_type = 1 if info.pressed else 3
+	}
 	if !info.pressed {
+		if a.term.kitty_flags & 2 != 0 && !a.confirm_pending && !a.search_open && (a.pty_open || a.daemon_active) {
+			encoded := encode_key(&a.term, info)
+			defer delete(encoded)
+			if len(encoded) > 0 {
+				send_input(a, transmute([]u8)encoded)
+			}
+		}
 		return
 	}
 

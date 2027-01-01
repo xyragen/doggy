@@ -122,6 +122,9 @@ foreign xkbcommon {
 	xkb_state_key_get_one_sym :: proc(state: rawptr, key: u32) -> u32 ---
 	xkb_state_key_get_utf8 :: proc(state: rawptr, key: u32, buffer: [^]u8, size: uint) -> i32 ---
 	xkb_state_mod_name_is_active :: proc(state: rawptr, name: cstring, kind: u32) -> i32 ---
+	xkb_state_key_get_layout :: proc(state: rawptr, key: u32) -> u32 ---
+	xkb_keymap_key_get_syms_by_level :: proc(keymap: rawptr, key: u32, layout: u32, level: u32, syms_out: ^rawptr) -> i32 ---
+	xkb_keysym_to_utf32 :: proc(keysym: u32) -> u32 ---
 }
 
 XKB_KEYMAP_FORMAT_TEXT_V1 :: u32(1)
@@ -811,6 +814,7 @@ Wayland_Window :: struct {
 	xkb_keymap:       rawptr,
 	xkb_state:        rawptr,
 	keyboard_focused: bool,
+	keys_down:        [256]bool,
 	mods:             Mods,
 	serial:           u32,
 
@@ -950,6 +954,19 @@ mods_from_xkb :: proc "contextless" (state: rawptr) -> Mods {
 		alt   = xkb_state_mod_name_is_active(state, "Mod1", XKB_STATE_MODS_EFFECTIVE) > 0,
 		super = xkb_state_mod_name_is_active(state, "Mod4", XKB_STATE_MODS_EFFECTIVE) > 0,
 	}
+}
+
+@(private = "file")
+xkb_level_cp :: proc "contextless" (ww: ^Wayland_Window, key: u32, layout: u32, level: u32) -> u32 {
+	if ww.xkb_keymap == nil {
+		return 0
+	}
+	syms_raw: rawptr
+	if xkb_keymap_key_get_syms_by_level(ww.xkb_keymap, key, layout, level, &syms_raw) <= 0 || syms_raw == nil {
+		return 0
+	}
+	syms := cast([^]u32)syms_raw
+	return xkb_keysym_to_utf32(syms[0])
 }
 
 @(private = "file")
@@ -1094,29 +1111,46 @@ keyboard_key :: proc "c" (data: rawptr, kb: rawptr, serial: u32, time: u32, key:
 	}
 	// Wayland delivers evdev key codes; xkbcommon key codes are evdev + 8.
 	xkb_key := key + 8
-	if state == 1 {
-		// Read the keysym and text before updating the key state so the
-		// event itself does not change the result.
-		sym := xkb_state_key_get_one_sym(ww.xkb_state, xkb_key)
-		info := Key_Info{
-			keysym  = u64(sym),
-			keycode = xkb_key,
-			mods    = ww.mods,
-			pressed = true,
-		}
-		n := xkb_state_key_get_utf8(ww.xkb_state, xkb_key, &info.text[0], uint(len(info.text)))
-		if n > 0 {
-			info.text_len = min(int(n), len(info.text))
+	down := state == 1
+	// Read keysym, text, and layout alternatives before updating key state so
+	// the event itself does not change the result.
+	sym := xkb_state_key_get_one_sym(ww.xkb_state, xkb_key)
+	layout := xkb_state_key_get_layout(ww.xkb_state, xkb_key)
+	info := Key_Info{
+		keysym   = u64(sym),
+		keycode  = xkb_key,
+		mods     = ww.mods,
+		pressed  = down,
+		unshifted = xkb_level_cp(ww, xkb_key, layout, 0),
+		shifted   = xkb_level_cp(ww, xkb_key, layout, 1),
+		base      = xkb_level_cp(ww, xkb_key, 0, 0),
+	}
+	n := xkb_state_key_get_utf8(ww.xkb_state, xkb_key, &info.text[0], uint(len(info.text)))
+	if n > 0 {
+		info.text_len = min(int(n), len(info.text))
+	}
+	if down {
+		if key < u32(len(ww.keys_down)) {
+			if ww.keys_down[key] {
+				info.event_type = 2
+			} else {
+				info.event_type = 1
+			}
+			ww.keys_down[key] = true
+		} else {
+			info.event_type = 1
 		}
 		xkb_state_update_key(ww.xkb_state, xkb_key, XKB_KEY_DOWN)
-		ww.mods = mods_from_xkb(ww.xkb_state)
-		stage_event(ww, Event{kind = .Key, key = info, mods = info.mods})
 	} else {
+		info.event_type = 3
+		if key < u32(len(ww.keys_down)) {
+			ww.keys_down[key] = false
+		}
 		xkb_state_update_key(ww.xkb_state, xkb_key, XKB_KEY_UP)
-		ww.mods = mods_from_xkb(ww.xkb_state)
-		info := Key_Info{keycode = xkb_key, mods = ww.mods, pressed = false}
-		stage_event(ww, Event{kind = .Key, key = info, mods = info.mods})
 	}
+	ww.mods = mods_from_xkb(ww.xkb_state)
+	info.mods = ww.mods
+	stage_event(ww, Event{kind = .Key, key = info, mods = info.mods})
 }
 
 @(private = "file")

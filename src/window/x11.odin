@@ -147,6 +147,12 @@ X11_Window :: struct {
 	preedit_len:   int,
 	preedit_dirty: bool,
 
+	// X11 auto repeat arrives as KeyRelease followed by KeyPress with the
+	// same keycode and timestamp. The release is held until the next event
+	// so the pair can be reported as one repeat instead.
+	pending_release:     bool,
+	pending_release_ev:  xlib.XKeyEvent,
+
 	// Clipboard state.
 	clipboard_out:     [dynamic]u8,
 	clipboard_owned:   xlib.Atom,
@@ -575,6 +581,17 @@ x11_ime_preedit_done :: proc "c" (xim: xlib.XIM, client_data: rawptr, call_data:
 }
 
 @(private = "file")
+keysym_to_cp :: proc "contextless" (ks: u64) -> u32 {
+	if ks >= 0x01000000 && ks <= 0x0110FFFF {
+		return u32(ks - 0x01000000)
+	}
+	if (ks >= 0x20 && ks <= 0x7E) || (ks >= 0xA0 && ks <= 0xFF) {
+		return u32(ks)
+	}
+	return 0
+}
+
+@(private = "file")
 preedit_char_to_byte :: proc "contextless" (buf: []u8, char_idx: int) -> int {
 	if char_idx <= 0 {
 		return 0
@@ -730,6 +747,16 @@ translate_key :: proc(w: ^X11_Window, ev: ^xlib.XKeyEvent, pressed: bool) -> (in
 		keycode  = ev.keycode,
 		mods     = mods_from_state(ev.state),
 		pressed  = pressed,
+		event_type = 1 if pressed else 3,
+	}
+	if w != nil && w.dpy != nil {
+		group := (transmute(i32)ev.state >> 13) & 3
+		unshifted_ks := xlib.KeycodeToKeysym(w.dpy, u8(ev.keycode), i32(group * 2))
+		shifted_ks := xlib.KeycodeToKeysym(w.dpy, u8(ev.keycode), i32(group * 2 + 1))
+		base_ks := xlib.KeycodeToKeysym(w.dpy, u8(ev.keycode), 0)
+		info.unshifted = keysym_to_cp(u64(unshifted_ks))
+		info.shifted = keysym_to_cp(u64(shifted_ks))
+		info.base = keysym_to_cp(u64(base_ks))
 	}
 	ksv := u64(ks)
 	if ksv >= 0x01000000 && ksv <= 0x0110FFFF {
@@ -888,6 +915,30 @@ handle_selection_notify :: proc(w: ^X11_Window, ev: ^xlib.XSelectionEvent) {
 // ------------------------------------------------------------ event pump
 
 @(private = "file")
+x11_emit_key :: proc(w: ^Window, info: Key_Info, ime_commit: bool) {
+	if ime_commit && info.text_len > 0 {
+		ev := Event{kind = .Ime_Commit}
+		ev.text_len = min(info.text_len, len(ev.text))
+		for i in 0 ..< ev.text_len {
+			ev.text[i] = info.text[i]
+		}
+		append(&w.events, ev)
+		return
+	}
+	append(&w.events, Event{kind = .Key, key = info, mods = info.mods})
+}
+
+@(private = "file")
+x11_flush_pending_release :: proc(xw: ^X11_Window, w: ^Window) {
+	if !xw.pending_release {
+		return
+	}
+	xw.pending_release = false
+	info, _ := translate_key(xw, &xw.pending_release_ev, false)
+	x11_emit_key(w, info, false)
+}
+
+@(private = "file")
 x11_flush_preedit :: proc(xw: ^X11_Window, w: ^Window) {
 	if !xw.preedit_dirty {
 		return
@@ -918,22 +969,25 @@ x11_pump :: proc(w: ^Window) {
 			continue
 		}
 		x11_flush_preedit(xw, w)
+		// Detect auto repeat: KeyRelease followed by KeyPress with the same
+		// keycode and time is one repeat event, not a release and press.
+		if ev.type == .KeyPress && xw.pending_release &&
+		   ev.xkey.keycode == xw.pending_release_ev.keycode &&
+		   ev.xkey.time == xw.pending_release_ev.time {
+			xw.pending_release = false
+			info, ime_commit := translate_key(xw, &ev.xkey, true)
+			info.event_type = 2
+			x11_emit_key(w, info, ime_commit)
+			continue
+		}
+		x11_flush_pending_release(xw, w)
 		#partial switch ev.type {
 		case .KeyPress:
 			info, ime_commit := translate_key(xw, &ev.xkey, true)
-			if ime_commit && info.text_len > 0 {
-				ev := Event{kind = .Ime_Commit}
-				ev.text_len = min(info.text_len, len(ev.text))
-				for i in 0 ..< ev.text_len {
-					ev.text[i] = info.text[i]
-				}
-				append(&w.events, ev)
-			} else {
-				append(&w.events, Event{kind = .Key, key = info, mods = info.mods})
-			}
+			x11_emit_key(w, info, ime_commit)
 		case .KeyRelease:
-			info, _ := translate_key(xw, &ev.xkey, false)
-			append(&w.events, Event{kind = .Key, key = info, mods = info.mods})
+			xw.pending_release = true
+			xw.pending_release_ev = ev.xkey
 		case .ButtonPress:
 			b := &ev.xbutton
 			mods := mods_from_state(b.state)
@@ -996,6 +1050,8 @@ x11_pump :: proc(w: ^Window) {
 		}
 		x11_flush_preedit(xw, w)
 	}
+	x11_flush_pending_release(xw, w)
+	x11_flush_preedit(xw, w)
 }
 
 // x11_destroy releases the input method context, GLX context, window, and

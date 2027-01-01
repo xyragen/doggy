@@ -22,12 +22,20 @@ Mods :: struct {
 }
 
 Key_Info :: struct {
-	keysym:   u64,
-	keycode:  u32,
-	text:     [64]u8,
-	text_len: int,
-	mods:     Mods,
-	pressed:  bool,
+	keysym:       u64,
+	keycode:      u32,
+	text:         [64]u8,
+	text_len:     int,
+	mods:         Mods,
+	pressed:      bool,
+	// event_type is 1 for press, 2 for repeat, 3 for release.
+	event_type:   u8,
+	// unshifted is the unshifted Unicode code point of the key in the
+	// current layout, shifted is the shifted code point, and base is the
+	// code point on the standard PC-101 layout. Zero means none.
+	unshifted:    u32,
+	shifted:      u32,
+	base:         u32,
 }
 
 Event_Kind :: enum u8 {

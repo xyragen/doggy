@@ -216,7 +216,10 @@ keys = {
 Text input is UTF-8. Arrow, Home, End, Insert, Delete, Page Up, Page Down,
 and F1..F12 honor application cursor mode and xterm modifier parameters.
 Kitty keyboard flags 1 and 8 switch modified or all printable keys to CSI u
-encoding; and Escape uses CSI 27 u when flag 1 is active.
+encoding, flag 2 reports press, repeat, and release event types, flag 4 adds
+shifted and base layout alternate keys, and flag 16 embeds associated text as
+Unicode code points. Functional keys carry event types when flag 2 is active.
+Repeated keys are detected on both X11 and Wayland.
 
 Shift+Page Up and Shift+Page Down scroll the viewport. The mouse wheel scrolls
 by `3 * scrollback.multiplier` lines unless the child enabled mouse reporting
@@ -272,6 +275,7 @@ an escape sequence.
 
 ```sh
 odin test tests
+odin test .
 ```
 
 The suite is headless and covers the VT parser state machine, every
@@ -283,9 +287,6 @@ protocol codecs, and window backend preference and dispatch guards.
 ## Known limitations
 
 - Opacity is ignored on Wayland because there is no core opacity protocol.
-- The kitty keyboard implementation covers flags 1 and 8 for printable keys
-  and basic functional keys. Event type, alternate key, and associated text
-  reporting are not implemented.
 - `window.decorations` is parsed and stored, but the window manager controls
   decorations on X11 and the compositor controls them on Wayland.
 - X11 opacity depends on a compositor that honors `_NET_WM_WINDOW_OPACITY`.
