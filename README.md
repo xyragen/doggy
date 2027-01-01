@@ -15,12 +15,11 @@ repository.
   instanced OpenGL 3.3 renderer (`src/render`, `shaders`).
 - Native X11 and Wayland window backends (`src/window`). X11 uses GLX with an
   OpenGL 3.3 context and XIM input methods; Wayland uses xdg-shell, EGL with an
-  OpenGL 3.3 context,   xkbcommon key translation, pointer themes, CLIPBOARD via
+  OpenGL 3.3 context, xkbcommon key translation, pointer themes, CLIPBOARD via
   `wl_data_device`, PRIMARY via `zwp_primary_selection_device_manager_v1`,
   server side decoration control via `zxdg_decoration_manager_v1`,
   xdg_toplevel window controls, and `zwp_text_input_v3` input methods. The
-  backend is
-  selected automatically with X11 as fallback, or forced with
+  backend is selected automatically with X11 as fallback, or forced with
   `DOGGY_BACKEND`.
 - UTF-8 text, wide characters, DEC line drawing charset, 256-color and 24-bit
   TrueColor, underline styles, strikethrough and overline.
@@ -231,10 +230,10 @@ drawn on the right edge.
 
 Ctrl+Shift+C or Ctrl+Insert copies selection text to CLIPBOARD. On both
 backends, mouse selection also copies to PRIMARY on release, and middle click
-or Shift+Insert pastes PRIMARY. Double-click selects a word and triple click
-selects the row. Dragging beyond the top or bottom edge scrolls the viewport.
-Ctrl+Shift+V pastes CLIPBOARD. Ctrl+click opens an `http://` or `https://` URL
-with `xdg-open`.
+pastes PRIMARY. Ctrl+Shift+V or Shift+Insert pastes CLIPBOARD. Double-click
+selects a word and triple click selects the row. Dragging beyond the top or
+bottom edge scrolls the viewport. Ctrl+click opens an `http://` or `https://`
+URL with `xdg-open`.
 New output arriving while the viewport is scrolled keeps the same history
 lines in view instead of jumping. A selection stays on its text when old
 history lines are evicted, and copied soft wrapped rows join without a newline.
@@ -286,13 +285,21 @@ The suite is headless and covers the VT parser state machine, every
 implemented escape sequence, grid operations and scrollback, PTY spawning and
 resize, fonts and shaping, configuration defaults and normalization, Lua
 loading, reload reset, and diagnostics, snapshot save and restore, daemon
-protocol codecs, and window backend preference and dispatch guards.
+protocol codecs, key encoding for legacy and kitty keyboard flags, and window
+backend preference and dispatch guards.
+
+Interactive checks in Wayland Doggy exercised Vim 9.1 editing and saving,
+htop 3.4.1 display and quit, and tmux 3.5a session attach, pane splits, and
+shell commands in each pane.
 
 ## Known limitations
 
 - On X11, transparency requires a compositing manager that honors
   `_NET_WM_WINDOW_OPACITY`.
-- Missing scripts render as replacement boxes when no installed system font
-  covers them.
-- `vim`, `htop`, and `tmux` were not installed in the build environment, so
-  interactive TUI checks used `zsh`, shell output, and scripted sessions.
+- Glyph fallback uses fontconfig to load installed faces for missing scripts;
+  code points that no installed font covers still render as replacement boxes.
+- Wayland tiled windows remain sized by the compositor; resize requests are
+  honored when the window is floating.
+- Wayland decoration mode and maximize/minimize requests follow compositor
+  policy; for example, Hyprland 0.57 keeps server-side decorations and ignores
+  maximize and minimize requests for tiled windows.
