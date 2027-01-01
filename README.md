@@ -16,7 +16,9 @@ repository.
   OpenGL 3.3 context and XIM input methods; Wayland uses xdg-shell, EGL with an
   OpenGL 3.3 context,   xkbcommon key translation, pointer themes, CLIPBOARD via
   `wl_data_device`, PRIMARY via `zwp_primary_selection_device_manager_v1`,
-  and `zwp_text_input_v3` input methods. The backend is
+  server side decoration control via `zxdg_decoration_manager_v1`,
+  xdg_toplevel window controls, and `zwp_text_input_v3` input methods. The
+  backend is
   selected automatically with X11 as fallback, or forced with
   `DOGGY_BACKEND`.
 - UTF-8 text, wide characters, DEC line drawing charset, 256-color and 24-bit
@@ -132,7 +134,7 @@ the compiled default. Syntax errors fall back to defaults and show a
 | --- | --- | --- |
 | `padding` | `8` | Inner padding in pixels, clamped to 0..64 |
 | `opacity` | `1.0` | Window opacity, clamped to 0..1; applied through `_NET_WM_WINDOW_OPACITY` on X11 and ignored on Wayland |
-| `decorations` | `true` | Stored preference for window decorations |
+| `decorations` | `true` | Request window manager or compositor decorations; applied through `_MOTIF_WM_HINTS` on X11 and `zxdg_decoration_manager_v1` on Wayland, and updated on config reload |
 | `confirm_close` | `false` | Ask before closing the window |
 | `dynamic_title` | `true` | Follow the terminal title escape sequences |
 
@@ -161,7 +163,9 @@ Combos are normalized: modifier order is `ctrl`, `alt`, `shift`, `super`,
 names are lowercase, `plus` maps to `equal`, and `page_up` maps to `pageup`.
 
 Actions: `copy`, `paste`, `search_open`, `font_size_delta`,
-`spawn_window`, `detach_session`.
+`spawn_window`, `detach_session`, `toggle_fullscreen`, `toggle_maximize`,
+`minimize`. The window control actions use xdg_toplevel requests on Wayland and
+EWMH messages on X11.
 
 Default bindings:
 
@@ -177,6 +181,7 @@ Default bindings:
 | `ctrl+0` | font_size_delta (reset) |
 | `ctrl+shift+n` | spawn_window |
 | `ctrl+shift+d` | detach_session |
+| `f11` | toggle_fullscreen |
 
 Example:
 
@@ -276,10 +281,7 @@ protocol codecs, and window backend preference and dispatch guards.
 
 ## Known limitations
 
-- The Wayland backend does not implement a decoration or window-control
-  protocol (the compositor draws decorations), and treats window resize
-  requests as no-ops because the compositor decides the toplevel size.
-  Opacity is ignored on Wayland because there is no core opacity protocol.
+- Opacity is ignored on Wayland because there is no core opacity protocol.
 - Wayland IME support uses text-input-unstable-v3; X11 IME support uses XIM
   committed text. Preedit rendering in Doggy is only wired for Wayland.
 - The kitty keyboard implementation covers flags 1 and 8 for printable keys

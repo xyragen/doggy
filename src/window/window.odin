@@ -71,6 +71,20 @@ Backend_Preference :: enum u8 {
 	Wayland,
 }
 
+// Window_Control names a top level window operation sent to the compositor
+// or window manager through the native window control protocol.
+Window_Control :: enum u8 {
+	Minimize,
+	Maximize,
+	Unmaximize,
+	Toggle_Maximize,
+	Fullscreen,
+	Unfullscreen,
+	Toggle_Fullscreen,
+	Move,
+	Resize,
+}
+
 // window_backend_preference maps a DOGGY_BACKEND value to a backend choice.
 // Unknown or empty values select Auto, which tries Wayland and then X11.
 window_backend_preference :: proc(value: string) -> Backend_Preference {
@@ -168,6 +182,34 @@ window_set_title :: proc(w: ^Window, title: string) {
 		x11_set_title(w.x11, title)
 	case .Wayland:
 		wl_set_title(w.wl, title)
+	}
+}
+
+// window_set_decorations asks the window manager or compositor to draw
+// window decorations when enabled, or to hide them when disabled.
+window_set_decorations :: proc(w: ^Window, enabled: bool) {
+	if w == nil {
+		return
+	}
+	switch w.backend {
+	case .X11:
+		x11_set_decorations(w.x11, enabled)
+	case .Wayland:
+		wl_set_decorations(w, enabled)
+	}
+}
+
+// window_control performs a window manager or compositor window operation.
+// Move and Resize use the last pointer serial on Wayland.
+window_control :: proc(w: ^Window, action: Window_Control) {
+	if w == nil {
+		return
+	}
+	switch w.backend {
+	case .X11:
+		x11_window_control(w.x11, action)
+	case .Wayland:
+		wl_window_control(w, action)
 	}
 }
 

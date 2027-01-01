@@ -39,6 +39,12 @@ perform_action :: proc(a: ^App, action: string, info: window.Key_Info) {
 		spawn_new_window(a)
 	case cfg.ACTION_DETACH_SESSION:
 		app_detach(a)
+	case cfg.ACTION_TOGGLE_FULLSCREEN:
+		window.window_control(a.win, .Toggle_Fullscreen)
+	case cfg.ACTION_TOGGLE_MAXIMIZE:
+		window.window_control(a.win, .Toggle_Maximize)
+	case cfg.ACTION_MINIMIZE:
+		window.window_control(a.win, .Minimize)
 	}
 }
 

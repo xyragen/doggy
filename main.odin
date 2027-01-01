@@ -244,6 +244,9 @@ apply_config :: proc(a: ^App, next: cfg.Config) {
 	a.origin_y = f32(a.cfg.window.padding)
 	if a.win != nil {
 		window.window_set_opacity(a.win, a.cfg.window.opacity)
+		if old.window.decorations != a.cfg.window.decorations {
+			window.window_set_decorations(a.win, a.cfg.window.decorations)
+		}
 	}
 
 	font_changed := old.font.family != a.cfg.font.family ||
@@ -573,6 +576,7 @@ main :: proc() {
 	}
 	a.win = win
 	window.window_set_opacity(win, a.cfg.window.opacity)
+	window.window_set_decorations(win, a.cfg.window.decorations)
 
 	if ok, rerr := render.renderer_init(&a.rend, &a.font, &a.atlas); !ok {
 		fmt.eprintln("doggy: renderer failed:", rerr)

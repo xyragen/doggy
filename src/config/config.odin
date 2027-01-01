@@ -77,11 +77,15 @@ ACTION_SEARCH_OPEN      :: "search_open"
 ACTION_FONT_SIZE_DELTA  :: "font_size_delta"
 ACTION_SPAWN_WINDOW     :: "spawn_window"
 ACTION_DETACH_SESSION   :: "detach_session"
+ACTION_TOGGLE_FULLSCREEN :: "toggle_fullscreen"
+ACTION_TOGGLE_MAXIMIZE   :: "toggle_maximize"
+ACTION_MINIMIZE          :: "minimize"
 
 is_known_action :: proc(action: string) -> bool {
 	switch action {
 	case ACTION_COPY, ACTION_PASTE, ACTION_SEARCH_OPEN,
-	     ACTION_FONT_SIZE_DELTA, ACTION_SPAWN_WINDOW, ACTION_DETACH_SESSION:
+	     ACTION_FONT_SIZE_DELTA, ACTION_SPAWN_WINDOW, ACTION_DETACH_SESSION,
+	     ACTION_TOGGLE_FULLSCREEN, ACTION_TOGGLE_MAXIMIZE, ACTION_MINIMIZE:
 		return true
 	}
 	return false
@@ -272,6 +276,7 @@ default_config :: proc() -> Config {
 	add_default_binding(&c, "ctrl+0", ACTION_FONT_SIZE_DELTA)
 	add_default_binding(&c, "ctrl+shift+n", ACTION_SPAWN_WINDOW)
 	add_default_binding(&c, "ctrl+shift+d", ACTION_DETACH_SESSION)
+	add_default_binding(&c, "f11", ACTION_TOGGLE_FULLSCREEN)
 	return c
 }
 

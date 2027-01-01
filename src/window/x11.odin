@@ -108,6 +108,12 @@ Atoms :: struct {
 	property:        xlib.Atom,
 	net_wm_name:     xlib.Atom,
 	net_wm_opacity:  xlib.Atom,
+	net_wm_state:    xlib.Atom,
+	state_max_horz:  xlib.Atom,
+	state_max_vert:  xlib.Atom,
+	state_fullscreen: xlib.Atom,
+	net_wm_moveresize: xlib.Atom,
+	motif_wm_hints:  xlib.Atom,
 }
 
 X11_Window :: struct {
@@ -116,6 +122,7 @@ X11_Window :: struct {
 	root:     xlib.Window,
 	visual:   ^xlib.XVisualInfo,
 	colormap: xlib.Colormap,
+	screen:   i32,
 	gl_ctx:   rawptr,
 	gl_ok:    bool,
 	atoms:    Atoms,
@@ -230,6 +237,7 @@ x11_create :: proc(w: ^Window, title: string) -> string {
 	xw.dpy = dpy
 	xw.win = win
 	xw.root = root
+	xw.screen = screen
 	xw.visual = vi
 	xw.colormap = colormap
 
@@ -244,6 +252,12 @@ x11_create :: proc(w: ^Window, title: string) -> string {
 	xw.atoms.property = make_atom(dpy, "DOGGY_SELECTION")
 	xw.atoms.net_wm_name = make_atom(dpy, "_NET_WM_NAME")
 	xw.atoms.net_wm_opacity = make_atom(dpy, "_NET_WM_WINDOW_OPACITY")
+	xw.atoms.net_wm_state = make_atom(dpy, "_NET_WM_STATE")
+	xw.atoms.state_max_horz = make_atom(dpy, "_NET_WM_STATE_MAXIMIZED_HORZ")
+	xw.atoms.state_max_vert = make_atom(dpy, "_NET_WM_STATE_MAXIMIZED_VERT")
+	xw.atoms.state_fullscreen = make_atom(dpy, "_NET_WM_STATE_FULLSCREEN")
+	xw.atoms.net_wm_moveresize = make_atom(dpy, "_NET_WM_MOVERESIZE")
+	xw.atoms.motif_wm_hints = make_atom(dpy, "_MOTIF_WM_HINTS")
 
 	protocols := [1]xlib.Atom{xw.atoms.wm_delete}
 	xlib.SetWMProtocols(dpy, win, &protocols[0], 1)
@@ -372,6 +386,73 @@ x11_set_opacity :: proc(w: ^X11_Window, opacity: f32) {
 		32, xlib.PropModeReplace, &value, 1,
 	)
 	xlib.Flush(w.dpy)
+}
+
+// x11_set_decorations sets the Motif window manager hints decoration flag.
+// Window managers that honor _MOTIF_WM_HINTS turn client decorations on or
+// off immediately; others keep their own policy.
+x11_set_decorations :: proc(w: ^X11_Window, enabled: bool) {
+	if w == nil || w.dpy == nil {
+		return
+	}
+	hints: [5]u64
+	hints[0] = 2 // MWM_HINTS_DECORATIONS
+	hints[2] = 1 if enabled else 0
+	xlib.ChangeProperty(
+		w.dpy, w.win, w.atoms.motif_wm_hints, w.atoms.motif_wm_hints,
+		32, xlib.PropModeReplace, &hints[0], 5,
+	)
+	xlib.Flush(w.dpy)
+}
+
+@(private = "file")
+x11_send_root_message :: proc(w: ^X11_Window, win: xlib.Window, msg_type: xlib.Atom, l0, l1, l2, l3, l4: int) {
+	ev: xlib.XEvent
+	ev.xclient.type = .ClientMessage
+	ev.xclient.display = w.dpy
+	ev.xclient.window = win
+	ev.xclient.message_type = msg_type
+	ev.xclient.format = 32
+	ev.xclient.data.l[0] = l0
+	ev.xclient.data.l[1] = l1
+	ev.xclient.data.l[2] = l2
+	ev.xclient.data.l[3] = l3
+	ev.xclient.data.l[4] = l4
+	xlib.SendEvent(w.dpy, w.root, false, xlib.EventMask{.SubstructureRedirect, .SubstructureNotify}, &ev)
+	xlib.Flush(w.dpy)
+}
+
+// x11_window_control sends EWMH window state and move resize requests to the
+// window manager. Minimize uses XIconifyWindow. Unsupported operations are
+// harmless no ops when no EWMH window manager is running.
+x11_window_control :: proc(w: ^X11_Window, action: Window_Control) {
+	if w == nil || w.dpy == nil {
+		return
+	}
+	switch action {
+	case .Minimize:
+		xlib.IconifyWindow(w.dpy, w.win, w.screen)
+		xlib.Flush(w.dpy)
+	case .Maximize:
+		x11_send_root_message(w, w.win, w.atoms.net_wm_state, 1, int(w.atoms.state_max_horz), int(w.atoms.state_max_vert), 1, 0)
+	case .Unmaximize:
+		x11_send_root_message(w, w.win, w.atoms.net_wm_state, 0, int(w.atoms.state_max_horz), int(w.atoms.state_max_vert), 1, 0)
+	case .Toggle_Maximize:
+		x11_send_root_message(w, w.win, w.atoms.net_wm_state, 2, int(w.atoms.state_max_horz), int(w.atoms.state_max_vert), 1, 0)
+	case .Fullscreen:
+		x11_send_root_message(w, w.win, w.atoms.net_wm_state, 1, int(w.atoms.state_fullscreen), 0, 1, 0)
+	case .Unfullscreen:
+		x11_send_root_message(w, w.win, w.atoms.net_wm_state, 0, int(w.atoms.state_fullscreen), 0, 1, 0)
+	case .Toggle_Fullscreen:
+		x11_send_root_message(w, w.win, w.atoms.net_wm_state, 2, int(w.atoms.state_fullscreen), 0, 1, 0)
+	case .Move, .Resize:
+		root_ret, child_ret: xlib.Window
+		root_x, root_y, win_x, win_y: i32
+		mask: xlib.KeyMask
+		xlib.QueryPointer(w.dpy, w.win, &root_ret, &child_ret, &root_x, &root_y, &win_x, &win_y, &mask)
+		direction := 8 if action == .Move else 4
+		x11_send_root_message(w, w.win, w.atoms.net_wm_moveresize, int(root_x), int(root_y), direction, 1, 1)
+	}
 }
 
 // x11_resize_request asks the window manager to resize the window.

@@ -38,6 +38,12 @@ Wl_Message :: struct {
 	types:     rawptr,
 }
 
+Wl_Array :: struct {
+	size:  uint,
+	alloc: uint,
+	data:  rawptr,
+}
+
 foreign import wayland_client "system:wayland-client"
 @(default_calling_convention = "c")
 foreign wayland_client {
@@ -838,6 +844,8 @@ Wayland_Window :: struct {
 	primary_source_count:     int,
 	decorations_requested:    bool,
 	resize_to_apply:          bool,
+	maximized:                bool,
+	fullscreen:               bool,
 
 	// IME state.
 	ime_rect:            [4]i32,
@@ -1472,6 +1480,20 @@ xdg_toplevel_configure :: proc "c" (data: rawptr, toplevel: rawptr, width: i32, 
 		ww.pending_w = width
 		ww.pending_h = height
 	}
+	ww.maximized = false
+	ww.fullscreen = false
+	if arr := cast(^Wl_Array)states; arr != nil && arr.data != nil {
+		n := int(arr.size) / 4
+		vals := cast([^]u32)arr.data
+		for i in 0 ..< n {
+			switch vals[i] {
+			case 1:
+				ww.maximized = true
+			case 2:
+				ww.fullscreen = true
+			}
+		}
+	}
 }
 
 @(private = "file")
@@ -1759,7 +1781,6 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 		ww.decoration = zxdg_decoration_manager_get_toplevel_decoration(ww.decoration_manager, ww.xdg_toplevel)
 		if ww.decoration != nil {
 			wl_proxy_add_listener(ww.decoration, &ww.decoration_listener, w)
-			zxdg_toplevel_decoration_set_mode(ww.decoration, 2)
 		}
 	}
 
@@ -1887,6 +1908,50 @@ wl_set_decorations :: proc(w: ^Window, enabled: bool) {
 	mode: u32 = 2 if enabled else 1
 	zxdg_toplevel_decoration_set_mode(ww.decoration, mode)
 	wl_display_flush(ww.display)
+}
+
+// wl_window_control maps shared window operations to xdg_toplevel requests.
+// Move and Resize use the seat and serial from the last input event, so they
+// are ignored before the first pointer or keyboard interaction.
+wl_window_control :: proc(w: ^Window, action: Window_Control) {
+	ww := w.wl
+	if ww == nil || ww.xdg_toplevel == nil {
+		return
+	}
+	switch action {
+	case .Minimize:
+		xdg_toplevel_set_minimized(ww.xdg_toplevel)
+	case .Maximize:
+		xdg_toplevel_set_maximized(ww.xdg_toplevel)
+	case .Unmaximize:
+		xdg_toplevel_unset_maximized(ww.xdg_toplevel)
+	case .Toggle_Maximize:
+		if ww.maximized {
+			xdg_toplevel_unset_maximized(ww.xdg_toplevel)
+		} else {
+			xdg_toplevel_set_maximized(ww.xdg_toplevel)
+		}
+	case .Fullscreen, .Toggle_Fullscreen:
+		if action == .Toggle_Fullscreen && ww.fullscreen {
+			xdg_toplevel_unset_fullscreen(ww.xdg_toplevel)
+		} else {
+			xdg_toplevel_set_fullscreen(ww.xdg_toplevel)
+		}
+	case .Unfullscreen:
+		xdg_toplevel_unset_fullscreen(ww.xdg_toplevel)
+	case .Move:
+		if ww.seat != nil && ww.serial != 0 {
+			xdg_toplevel_move(ww.xdg_toplevel, ww.seat, ww.serial)
+		}
+	case .Resize:
+		if ww.seat != nil && ww.serial != 0 {
+			// bottom right corner edge bitmask
+			xdg_toplevel_resize(ww.xdg_toplevel, ww.seat, ww.serial, 2 | 8)
+		}
+	}
+	if ww.display != nil {
+		wl_display_flush(ww.display)
+	}
 }
 
 // wl_resize_request asks for a new toplevel size. Wayland has no direct
