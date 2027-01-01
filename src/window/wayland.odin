@@ -1295,7 +1295,9 @@ data_device_data_offer :: proc "c" (data: rawptr, dev: rawptr, id: rawptr) {
 		return
 	}
 	wl_proxy_add_listener(id, &ww.data_offer_listener, data)
-	if ww.offer_pending != nil && ww.offer_pending != id {
+	// Keep the selected offer alive until selection replaces it; only drop an
+	// offer that was superseded before it ever became the selection.
+	if ww.offer_pending != nil && ww.offer_pending != id && ww.offer_pending != ww.offer {
 		wl_data_offer_destroy(ww.offer_pending)
 	}
 	ww.offer_pending = id
@@ -1325,6 +1327,9 @@ data_device_selection :: proc "c" (data: rawptr, dev: rawptr, id: rawptr) {
 	old := ww.offer
 	ww.offer = id
 	if old != nil && old != id {
+		if ww.offer_pending == old {
+			ww.offer_pending = nil
+		}
 		wl_data_offer_destroy(old)
 	}
 	if id == nil {
@@ -1336,6 +1341,9 @@ data_device_selection :: proc "c" (data: rawptr, dev: rawptr, id: rawptr) {
 data_offer_offer :: proc "c" (data: rawptr, offer: rawptr, mime: cstring) {
 	w := cast(^Window)data
 	ww := w.wl
+	if offer != ww.offer_pending && offer != ww.offer {
+		return
+	}
 	if cstr_eq(mime, "text/plain;charset=utf-8") || cstr_eq(mime, "text/plain;charset=UTF-8") {
 		ww.offer_mimes |= MIME_UTF8_CHARSET
 	} else if cstr_eq(mime, "UTF8_STRING") {
@@ -1403,7 +1411,7 @@ primary_device_data_offer :: proc "c" (data: rawptr, dev: rawptr, id: rawptr) {
 		return
 	}
 	wl_proxy_add_listener(id, &ww.primary_offer_listener, data)
-	if ww.primary_offer_pending != nil && ww.primary_offer_pending != id {
+	if ww.primary_offer_pending != nil && ww.primary_offer_pending != id && ww.primary_offer_pending != ww.primary_offer {
 		wl_primary_selection_offer_destroy(ww.primary_offer_pending)
 	}
 	ww.primary_offer_pending = id
@@ -1417,6 +1425,9 @@ primary_device_selection :: proc "c" (data: rawptr, dev: rawptr, id: rawptr) {
 	old := ww.primary_offer
 	ww.primary_offer = id
 	if old != nil && old != id {
+		if ww.primary_offer_pending == old {
+			ww.primary_offer_pending = nil
+		}
 		wl_primary_selection_offer_destroy(old)
 	}
 	if id == nil {
@@ -1428,6 +1439,9 @@ primary_device_selection :: proc "c" (data: rawptr, dev: rawptr, id: rawptr) {
 primary_offer_offer :: proc "c" (data: rawptr, offer: rawptr, mime: cstring) {
 	w := cast(^Window)data
 	ww := w.wl
+	if offer != ww.primary_offer_pending && offer != ww.primary_offer {
+		return
+	}
 	if cstr_eq(mime, "text/plain;charset=utf-8") || cstr_eq(mime, "text/plain;charset=UTF-8") {
 		ww.primary_offer_mimes |= MIME_UTF8_CHARSET
 	} else if cstr_eq(mime, "UTF8_STRING") {
@@ -2316,6 +2330,9 @@ wl_teardown :: proc(ww: ^Wayland_Window) {
 			ww.primary_sources[ww.primary_source_count] = nil
 		}
 	}
+	if ww.primary_offer_pending != nil && ww.primary_offer_pending != ww.primary_offer {
+		wl_primary_selection_offer_destroy(ww.primary_offer_pending)
+	}
 	if ww.primary_offer != nil {
 		wl_primary_selection_offer_destroy(ww.primary_offer)
 		ww.primary_offer = nil
@@ -2335,6 +2352,9 @@ wl_teardown :: proc(ww: ^Wayland_Window) {
 			wl_data_source_destroy(ww.sources[ww.source_count])
 			ww.sources[ww.source_count] = nil
 		}
+	}
+	if ww.offer_pending != nil && ww.offer_pending != ww.offer {
+		wl_data_offer_destroy(ww.offer_pending)
 	}
 	if ww.offer != nil {
 		wl_data_offer_destroy(ww.offer)
