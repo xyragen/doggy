@@ -507,7 +507,7 @@ handle_window_event :: proc(a: ^App, ev: ^window.Event) {
 	case .Resize:
 		app_resize(a, ev.width, ev.height)
 	case .Close:
-		if a.cfg.window.confirm_close && !a.confirm_pending {
+		if a.cfg.window.confirm_close {
 			a.confirm_pending = true
 		} else {
 			a.running = false
@@ -647,6 +647,12 @@ main :: proc() {
 	}
 
 	lua.lua_emit(&a.lu, "startup", nil)
+	// Dispatch events staged during window creation, such as the initial
+	// Wayland configure resize, before the first poll clears the event list.
+	for i in 0 ..< len(win.events) {
+		handle_window_event(a, &win.events[i])
+	}
+	clear(&win.events)
 	a.last_config_check = now_seconds()
 	next_frame := now_seconds()
 
