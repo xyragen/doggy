@@ -114,8 +114,11 @@ FT_FaceRec :: struct {
 	charmap:             rawptr,
 }
 
-FT_LOAD_DEFAULT :: i32(0)
-FT_LOAD_RENDER  :: i32(4)
+FT_LOAD_DEFAULT      :: i32(0)
+FT_LOAD_RENDER       :: i32(4)
+FT_LOAD_NO_BITMAP    :: i32(8)
+FT_LOAD_TARGET_LIGHT :: i32(1 << 16)
+FT_RENDER_MODE_NORMAL :: i32(0)
 
 foreign import freetype_lib "system:freetype"
 @(default_calling_convention = "c")
@@ -136,6 +139,10 @@ foreign freetype_lib {
 	ft_load_char :: proc(face: FT_Face, charcode: u64, flags: i32) -> i32 ---
 	@(link_name = "FT_Get_Char_Index")
 	ft_get_char_index :: proc(face: FT_Face, charcode: u64) -> u32 ---
+	@(link_name = "FT_GlyphSlot_Embolden")
+	ft_glyph_slot_embolden :: proc(slot: ^FT_GlyphSlotRec) ---
+	@(link_name = "FT_Render_Glyph")
+	ft_render_glyph :: proc(slot: ^FT_GlyphSlotRec, render_mode: i32) -> i32 ---
 }
 
 // ------------------------------------------------------------ HarfBuzz ABI

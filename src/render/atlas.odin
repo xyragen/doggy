@@ -119,10 +119,23 @@ atlas_get :: proc(a: ^Atlas, face_idx: u8, glyph_id: u32) -> (g: Glyph, ok: bool
 	if face == nil || face.ft == nil {
 		return {}, false
 	}
-	if ft_load_glyph(face.ft, glyph_id, FT_LOAD_RENDER) != 0 || face.ft.glyph == nil {
+	// Light hinting keeps horizontal stems smooth. Bold faces get a small
+	// synthetic embolden so bold text reads clearly heavier than regular.
+	bold := face_idx == u8(Face_Index.Bold) || face_idx == u8(Face_Index.BoldItalic)
+	flags := FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT | FT_LOAD_NO_BITMAP
+	if bold {
+		flags &= ~FT_LOAD_RENDER
+	}
+	if ft_load_glyph(face.ft, glyph_id, flags) != 0 || face.ft.glyph == nil {
 		return {}, false
 	}
 	slot := face.ft.glyph
+	if bold {
+		ft_glyph_slot_embolden(slot)
+		if ft_render_glyph(slot, FT_RENDER_MODE_NORMAL) != 0 {
+			return {}, false
+		}
+	}
 	bm := slot.bitmap
 	bw := i32(bm.width)
 	bh := i32(bm.rows)

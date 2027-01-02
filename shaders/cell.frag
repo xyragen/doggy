@@ -12,6 +12,9 @@ out vec4 frag_color;
 
 void main() {
 	float coverage = texture(u_atlas, v_uv).r;
+	// Slightly raise mid coverage: sRGB compositing of raw glyph coverage
+	// makes antialiased strokes look thinner than the font design.
+	coverage = pow(coverage, 0.8);
 	float a = v_color.a * coverage;
 	// Premultiplied RGB so translucent Wayland buffers composite correctly;
 	// u_opacity scales the whole window including the clear colour alpha.
