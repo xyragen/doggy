@@ -1,0 +1,73 @@
+.TH DOGGY 1 "January 2027" "doggy" "User Commands"
+.SH NAME
+doggy \- GPU-accelerated, scriptable terminal emulator
+.SH SYNOPSIS
+.B doggy
+[\fB\-\-config\fR \fIpath\fR] [\fB\-\-new-session\fR]
+.br
+.B doggy
+\fB\-\-help\fR
+.SH DESCRIPTION
+Doggy is a terminal emulator with native Wayland and X11 backends, an
+OpenGL 3.3 renderer, Lua configuration with hot reload, and an optional
+session daemon.
+.PP
+Without
+.B \-\-config
+the configuration is read from
+.IR $DOGGY_CONFIG ,
+then
+.IR $XDG_CONFIG_HOME/doggy/init.lua ,
+then
+.IR ~/.config/doggy/init.lua .
+A missing file keeps the compiled defaults. Syntax errors fall back to
+defaults and show a diagnostic overlay.
+.SH OPTIONS
+.TP
+.BI \-\-config " path"
+Read the Lua configuration from \fIpath\fR.
+.TP
+.B \-\-new-session
+When the daemon is enabled, create a new session instead of attaching to a
+detached one.
+.TP
+.BR \-\-help ", " \-h
+Show usage information and exit.
+.SH ENVIRONMENT
+.TP
+.B DOGGY_CONFIG
+Configuration file path. Takes priority over \fB\-\-config\fR.
+.TP
+.B DOGGY_BACKEND
+Window backend: \fBwayland\fR or \fBx11\fR. Unset tries Wayland first and
+falls back to X11.
+.TP
+.B DOGGY_SHADERS
+Directory containing \fBcell.vert\fR and \fBcell.frag\fR.
+.TP
+.B DOGGY_DAEMON
+Path to the \fBdoggyd\fR binary used when the daemon socket is missing.
+.TP
+.B SHELL
+Shell started in new sessions. Defaults to \fB/bin/sh\fR.
+.SH KEYS
+Ctrl+Shift+C or Ctrl+Insert copies the selection to CLIPBOARD.
+Ctrl+Shift+V or Shift+Insert pastes CLIPBOARD.
+Mouse selection copies to PRIMARY on release, and middle click pastes
+PRIMARY.
+Ctrl+F opens the search overlay, F11 toggles fullscreen,
+Ctrl+Shift+N opens a new window, and Ctrl+Shift+D detaches the session.
+Ctrl+equal, Ctrl+minus, and Ctrl+0 change and reset the font size.
+Key bindings can be replaced in the \fBkeys\fR table of the Lua config.
+.SH FILES
+.TP
+.I ~/.config/doggy/init.lua
+Default Lua configuration file.
+.TP
+.I /run/user/\fIuid\fP/doggy.sock
+Default daemon socket path.
+.TP
+.I /usr/local/share/doggy/shaders/
+Default installed shader directory.
+.SH SEE ALSO
+.BR doggyd (1)

@@ -1,0 +1,32 @@
+.TH DOGGYD 1 "January 2027" "doggy" "User Commands"
+.SH NAME
+doggyd \- session daemon for the doggy terminal emulator
+.SH SYNOPSIS
+.B doggyd
+[\fB\-\-socket\fR \fIpath\fR] [\fB\-\-foreground\fR] [\fB\-\-no-daemonize\fR]
+.SH DESCRIPTION
+.B doggyd
+keeps Doggy PTY sessions alive while windows detach and reattach. While a
+window is attached, the daemon forwards output and input; after a detach it
+continues reading the PTY and updating its mirror terminal so a later attach
+can restore the exact grid, colors, and scrollback.
+.PP
+The socket is created with mode 0600. A stale socket file is replaced only
+when no daemon answers on it.
+.SH OPTIONS
+.TP
+.BI \-\-socket " path"
+Listen on \fIpath\fR instead of
+.IR /run/user/\fIuid\fP/doggy.sock .
+.TP
+.B \-\-foreground
+Run in the foreground without forking.
+.TP
+.B \-\-no-daemonize
+Same as \fB\-\-foreground\fR.
+.SH ENVIRONMENT
+.TP
+.B DOGGY_SOCKET
+Default socket path when \fB\-\-socket\fR is not given.
+.SH SEE ALSO
+.BR doggy (1)

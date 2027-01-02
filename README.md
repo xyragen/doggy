@@ -51,7 +51,10 @@ repository.
 
 ## Repository layout
 
-- `assets/`: logo used in this README.
+- `assets/`: logo used in this README and installed as the desktop icon.
+- `docs/`: man pages for `doggy` and `doggyd`.
+- `Makefile`, `install.sh`, `doggy.desktop`: build, install, and desktop
+  integration files.
 - `main.odin`, `input.odin`, `actions.odin`, `daemon_client.odin`: frontend
   entry point, key and mouse handling, actions, search and selection, and
   daemon client.
@@ -84,10 +87,28 @@ odin build doggyd -out:bin/doggyd
 The output path must not be the `doggyd` source directory. Keep both
 binaries in the same directory so the client can find `doggyd` on demand.
 
+## Installation
+
+```sh
+./install.sh                      # build and install to /usr/local
+./install.sh --prefix="$HOME/.local"
+./install.sh --uninstall
+```
+
+The script builds both binaries and installs `doggy` and `doggyd` to
+`$PREFIX/bin`, the shaders to `$PREFIX/share/doggy/shaders`, the desktop entry
+to `$PREFIX/share/applications`, the icon to `$PREFIX/share/pixmaps`, and the
+man pages to `$PREFIX/share/man/man1`. It uses `sudo` when the prefix is not
+writable. `make`, `make test`, `make clean`, `sudo make install`, and
+`sudo make uninstall` are available directly and honor `PREFIX` and `DESTDIR`.
+The installed `doggy` finds its shaders relative to its own binary
+(`../share/doggy/shaders`); set `DOGGY_SHADERS` to override that directory.
+
 ## Run
 
 ```sh
 ./bin/doggy
+./bin/doggy --help
 ./bin/doggy --config /path/to/init.lua
 ./bin/doggy --new-session      # daemon mode: always create a new session
 DOGGY_BACKEND=x11 ./bin/doggy  # force X11 / XWayland
@@ -260,7 +281,8 @@ window or plain `XLookupString` when callbacks are unavailable.
 
 When `daemon.enabled = true`, Doggy connects to `doggyd` and asks to attach a
 detached session or create a new one. If the socket is missing, Doggy starts
-the `doggyd` binary from its own directory.
+the `doggyd` binary from its own directory, or the path in `DOGGY_DAEMON` when
+that variable is set.
 
 `Ctrl+Shift+D` sends the exact terminal snapshot to the daemon and closes the
 window without sending SIGHUP to the child. The daemon keeps reading the PTY,
@@ -286,7 +308,7 @@ odin test tests
 odin test .
 ```
 
-The suite is headless and covers the VT parser state machine, every
+Run `make test` to run both suites. The suite is headless and covers the VT parser state machine, every
 implemented escape sequence, grid operations and scrollback, PTY spawning and
 resize, fonts and shaping, configuration defaults and normalization, Lua
 loading, reload reset, and diagnostics, snapshot save and restore, daemon

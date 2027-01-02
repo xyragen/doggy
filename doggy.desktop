@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Doggy
+GenericName=Terminal Emulator
+Comment=GPU-accelerated, scriptable terminal emulator
+Exec=doggy
+Icon=doggy
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupNotify=true
+StartupWMClass=doggy

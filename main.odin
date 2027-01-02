@@ -105,6 +105,15 @@ App :: struct {
 // and dirty tracking skips rendering when nothing changed.
 FRAME_INTERVAL :: 1.0 / 60.0
 
+USAGE :: "Usage: doggy [options]\n" +
+	"  --config PATH   read configuration from PATH\n" +
+	"  --new-session   always create a new daemon session\n" +
+	"  --help, -h      show this help and exit\n" +
+	"\n" +
+	"Environment: DOGGY_CONFIG, DOGGY_BACKEND (x11 or wayland), DOGGY_SHADERS,\n" +
+	"DOGGY_DAEMON. Default config: $XDG_CONFIG_HOME/doggy/init.lua or\n" +
+	"~/.config/doggy/init.lua."
+
 now_seconds :: proc() -> f64 {
 	return f64(time.now()._nsec) / 1.0e9
 }
@@ -533,6 +542,12 @@ send_pty_str :: proc(a: ^App, s: string) {
 }
 
 main :: proc() {
+	for i in 1 ..< len(os.args) {
+		if os.args[i] == "--help" || os.args[i] == "-h" {
+			fmt.println(USAGE)
+			return
+		}
+	}
 	a := new(App)
 	defer free(a)
 	a.running = true
