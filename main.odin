@@ -669,6 +669,7 @@ main :: proc() {
 				for i in 0 ..< len(win.events) {
 					handle_window_event(a, &win.events[i])
 				}
+				clear(&win.events)
 			}
 			if pty_idx >= 0 && fds[pty_idx].revents != 0 {
 				pump_pty(a)
@@ -688,6 +689,11 @@ main :: proc() {
 		if next_frame < frame_now {
 			next_frame = frame_now + FRAME_INTERVAL
 		}
+		window.window_tick(win)
+		for i in 0 ..< len(win.events) {
+			handle_window_event(a, &win.events[i])
+		}
+		clear(&win.events)
 		if a.diag_until > 0 && frame_now >= a.diag_until {
 			a.diag_until = 0
 			a.dirty = true

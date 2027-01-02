@@ -17,6 +17,7 @@
 package window
 
 import "core:strings"
+import "core:time"
 import sys "../sys"
 import gl "vendor:OpenGL"
 import egl "vendor:egl"
@@ -820,6 +821,11 @@ Wayland_Window :: struct {
 	keys_down:        [256]bool,
 	mods:             Mods,
 	serial:           u32,
+	repeat_rate:      i32,
+	repeat_delay:     i32,
+	repeat_xkb_key:   u32,
+	repeat_active:    bool,
+	repeat_next_ms:   f64,
 
 	// Pointer state.
 	pointer_x:       i32,
@@ -930,13 +936,27 @@ copy_cstr :: proc "contextless" (dst: []u8, s: cstring) -> int {
 		n += 1
 	}
 	if p[n] != 0 {
-		// Truncated: drop a partial UTF-8 sequence at the tail.
-		for n > 0 && (dst[n - 1] & 0xC0) == 0x80 {
-			n -= 1
+		// Truncated: drop only a partial UTF-8 sequence at the tail.
+		cut := n
+		pos := cut
+		for pos > 0 && (dst[pos - 1] & 0xC0) == 0x80 {
+			pos -= 1
 		}
-		if n > 0 {
-			n -= 1
+		if pos > 0 {
+			lead := dst[pos - 1]
+			expected := 1
+			if (lead & 0xF8) == 0xF0 {
+				expected = 4
+			} else if (lead & 0xF0) == 0xE0 {
+				expected = 3
+			} else if (lead & 0xE0) == 0xC0 {
+				expected = 2
+			}
+			if cut - (pos - 1) < expected {
+				cut = pos - 1
+			}
 		}
+		n = cut
 	}
 	return n
 }
@@ -1093,6 +1113,7 @@ keyboard_leave :: proc "c" (data: rawptr, kb: rawptr, serial: u32, surface: rawp
 	ww := w.wl
 	ww.serial = serial
 	ww.keyboard_focused = false
+	ww.repeat_active = false
 	stage_event(ww, Event{kind = .Focus_Out})
 	if ww.text_input != nil {
 		zwp_text_input_v3_disable(ww.text_input)
@@ -1132,10 +1153,12 @@ keyboard_key :: proc "c" (data: rawptr, kb: rawptr, serial: u32, time: u32, key:
 	if n > 0 {
 		info.text_len = min(int(n), len(info.text))
 	}
+	fresh := true
 	if down {
 		if key < u32(len(ww.keys_down)) {
 			if ww.keys_down[key] {
 				info.event_type = 2
+				fresh = false
 			} else {
 				info.event_type = 1
 			}
@@ -1150,9 +1173,17 @@ keyboard_key :: proc "c" (data: rawptr, kb: rawptr, serial: u32, time: u32, key:
 			ww.keys_down[key] = false
 		}
 		xkb_state_update_key(ww.xkb_state, xkb_key, XKB_KEY_UP)
+		if ww.repeat_active && ww.repeat_xkb_key == xkb_key {
+			ww.repeat_active = false
+		}
 	}
 	ww.mods = mods_from_xkb(ww.xkb_state)
 	info.mods = ww.mods
+	if down && fresh && ww.repeat_rate > 0 && repeatable_keysym(u64(sym)) {
+		ww.repeat_active = true
+		ww.repeat_xkb_key = xkb_key
+		ww.repeat_next_ms = now_ms() + f64(max(ww.repeat_delay, 0))
+	}
 	stage_event(ww, Event{kind = .Key, key = info, mods = info.mods})
 }
 
@@ -1169,7 +1200,28 @@ keyboard_modifiers :: proc "c" (data: rawptr, kb: rawptr, serial: u32, depressed
 }
 
 @(private = "file")
+now_ms :: proc "contextless" () -> f64 {
+	return f64(time.now()._nsec) / 1.0e6
+}
+
+@(private = "file")
+repeatable_keysym :: proc "contextless" (ks: u64) -> bool {
+	switch ks {
+	case 0xFFE1 ..= 0xFFEE, 0xFF14, 0xFF7F, 0xFE03, 0xFE11, 0xFF7E:
+		return false
+	}
+	return ks != 0
+}
+
+@(private = "file")
 keyboard_repeat_info :: proc "c" (data: rawptr, kb: rawptr, rate: i32, delay: i32) {
+	w := cast(^Window)data
+	ww := w.wl
+	ww.repeat_rate = rate
+	ww.repeat_delay = delay
+	if rate <= 0 {
+		ww.repeat_active = false
+	}
 }
 
 @(private = "file")
@@ -1669,6 +1721,8 @@ drain_stage :: proc(w: ^Window) {
 wl_create :: proc(w: ^Window, title: string) -> string {
 	ww := new(Wayland_Window)
 	w.wl = ww
+	ww.repeat_rate = 25
+	ww.repeat_delay = 400
 
 	ww.registry_listener = Registry_Listener{global = registry_global, global_remove = registry_global_remove}
 	ww.seat_listener = Seat_Listener{capabilities = seat_capabilities, name = seat_name}
@@ -1950,6 +2004,41 @@ wl_fd :: proc(ww: ^Wayland_Window) -> i32 {
 		return -1
 	}
 	return wl_display_get_fd(ww.display)
+}
+
+wl_tick :: proc(w: ^Window) {
+	ww := w.wl
+	if ww == nil || ww.display == nil || ww.xkb_state == nil || !ww.repeat_active || ww.repeat_rate <= 0 {
+		return
+	}
+	now := now_ms()
+	if now < ww.repeat_next_ms {
+		return
+	}
+	xkb_key := ww.repeat_xkb_key
+	sym := xkb_state_key_get_one_sym(ww.xkb_state, xkb_key)
+	layout := xkb_state_key_get_layout(ww.xkb_state, xkb_key)
+	info := Key_Info{
+		keysym    = u64(sym),
+		keycode   = xkb_key,
+		mods      = ww.mods,
+		pressed   = true,
+		event_type = 2,
+		unshifted = xkb_level_cp(ww, xkb_key, layout, 0),
+		shifted   = xkb_level_cp(ww, xkb_key, layout, 1),
+		base      = xkb_level_cp(ww, xkb_key, 0, 0),
+	}
+	n := xkb_state_key_get_utf8(ww.xkb_state, xkb_key, &info.text[0], uint(len(info.text)))
+	if n > 0 {
+		info.text_len = min(int(n), len(info.text))
+	}
+	stage_event(ww, Event{kind = .Key, key = info, mods = info.mods})
+	drain_stage(w)
+	interval := 1000.0 / f64(ww.repeat_rate)
+	ww.repeat_next_ms += interval
+	if ww.repeat_next_ms < now {
+		ww.repeat_next_ms = now + interval
+	}
 }
 
 wl_set_title :: proc(ww: ^Wayland_Window, title: string) {

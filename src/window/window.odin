@@ -248,6 +248,19 @@ window_resize_request :: proc(w: ^Window, width, height: i32) {
 	}
 }
 
+// window_tick lets a backend synthesize time based events, such as keyboard
+// repeat on Wayland. New events are appended to w.events.
+window_tick :: proc(w: ^Window) {
+	if w == nil {
+		return
+	}
+	switch w.backend {
+	case .X11:
+	case .Wayland:
+		wl_tick(w)
+	}
+}
+
 // window_swap presents the current GL framebuffer.
 window_swap :: proc(w: ^Window) {
 	if w == nil {
