@@ -755,6 +755,12 @@ Decoration_Listener :: struct {
 	configure: #type proc "c" (data: rawptr, deco: rawptr, mode: u32),
 }
 
+Output_Listener :: struct {
+	geometry: #type proc "c" (data: rawptr, output: rawptr, x: i32, y: i32, physical_width: i32, physical_height: i32, subpixel: i32, make: cstring, model: cstring, transform: i32),
+	mode:     #type proc "c" (data: rawptr, output: rawptr, flags: u32, width: i32, height: i32, refresh: i32),
+	done:     #type proc "c" (data: rawptr, output: rawptr),
+}
+
 Text_Input_Listener :: struct {
 	enter:                   #type proc "c" (data: rawptr, ti: rawptr, surface: rawptr),
 	leave:                   #type proc "c" (data: rawptr, ti: rawptr, surface: rawptr),
@@ -812,6 +818,12 @@ Wayland_Window :: struct {
 	configured:  bool,
 	pending_w:   i32,
 	pending_h:   i32,
+
+	// Display refresh rate reported by wl_output modes.
+	refresh_hz:    f32,
+	outputs:       [8]rawptr,
+	output_count:  int,
+	output_listener: Output_Listener,
 
 	// Keyboard state.
 	xkb_context:      rawptr,
@@ -1028,7 +1040,37 @@ registry_global :: proc "c" (data: rawptr, registry: rawptr, name: u32, iface: c
 		ww.decoration_manager = wl_registry_bind(registry, name, &zxdg_decoration_manager_v1_interface, "zxdg_decoration_manager_v1", min(version, 2))
 	} else if cstr_eq(iface, "zwp_text_input_manager_v3") {
 		ww.text_input_manager = wl_registry_bind(registry, name, &zwp_text_input_manager_v3_interface, "zwp_text_input_manager_v3", min(version, 1))
+	} else if cstr_eq(iface, "wl_output") {
+		out := wl_registry_bind(registry, name, &wl_output_interface, "wl_output", min(version, 2))
+		if out != nil {
+			wl_proxy_add_listener(out, &ww.output_listener, data)
+			if ww.output_count < len(ww.outputs) {
+				ww.outputs[ww.output_count] = out
+				ww.output_count += 1
+			}
+		}
 	}
+}
+
+@(private = "file")
+output_geometry :: proc "c" (data: rawptr, output: rawptr, x: i32, y: i32, physical_width: i32, physical_height: i32, subpixel: i32, make: cstring, model: cstring, transform: i32) {
+}
+
+@(private = "file")
+output_mode :: proc "c" (data: rawptr, output: rawptr, flags: u32, width: i32, height: i32, refresh: i32) {
+	w := cast(^Window)data
+	ww := w.wl
+	// WL_OUTPUT_MODE_CURRENT is flag 1; refresh is in millihertz.
+	if flags & 1 != 0 && refresh > 0 {
+		hz := f32(refresh) / 1000.0
+		if hz > ww.refresh_hz {
+			ww.refresh_hz = hz
+		}
+	}
+}
+
+@(private = "file")
+output_done :: proc "c" (data: rawptr, output: rawptr) {
 }
 
 @(private = "file")
@@ -1726,6 +1768,7 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 	ww.repeat_delay = 400
 
 	ww.registry_listener = Registry_Listener{global = registry_global, global_remove = registry_global_remove}
+	ww.output_listener = Output_Listener{geometry = output_geometry, mode = output_mode, done = output_done}
 	ww.seat_listener = Seat_Listener{capabilities = seat_capabilities, name = seat_name}
 	ww.keyboard_listener = Keyboard_Listener{
 		keymap      = keyboard_keymap,
@@ -2134,6 +2177,16 @@ wl_swap :: proc(w: ^Window) {
 	egl.SwapBuffers(ww.egl_display, ww.egl_surface)
 }
 
+// wl_refresh_rate returns the highest current mode refresh rate in Hz seen on
+// any wl_output, or 0 when no mode has been reported yet.
+wl_refresh_rate :: proc(w: ^Window) -> f32 {
+	ww := w.wl
+	if ww == nil {
+		return 0
+	}
+	return ww.refresh_hz
+}
+
 @(private = "file")
 pick_mime :: proc(mimes: u32) -> (mime: cstring, ok: bool) {
 	if mimes & MIME_UTF8_CHARSET != 0 {
@@ -2482,6 +2535,13 @@ wl_teardown :: proc(ww: ^Wayland_Window) {
 		xdg_surface_destroy(ww.xdg_surface)
 		ww.xdg_surface = nil
 	}
+	for i in 0 ..< ww.output_count {
+		if ww.outputs[i] != nil {
+			wl_proxy_destroy(ww.outputs[i])
+			ww.outputs[i] = nil
+		}
+	}
+	ww.output_count = 0
 	if ww.cursor_surface != nil {
 		wl_surface_destroy(ww.cursor_surface)
 		ww.cursor_surface = nil

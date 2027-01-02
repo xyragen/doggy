@@ -434,6 +434,24 @@ load_keys :: proc(L: ^l.State, out: ^cfg.Config) {
 
 // ------------------------------------------------------------ loading
 
+// load_fps reads the optional top-level fps setting. 0 selects automatic
+// pacing at the display refresh rate.
+@(private = "file")
+load_fps :: proc(L: ^l.State, out: ^cfg.Config) {
+	t := l.Type(l.getglobal(L, "fps"))
+	if t == l.TNUMBER {
+		v := f32(l.tonumber(L, -1))
+		if v < 0 || v > 1000 {
+			cfg.config_add_error(out, "fps must be 0 (automatic) or between 1 and 1000")
+			v = clamp(v, 0, 1000)
+		}
+		out.fps = v
+	} else if t != l.TNIL {
+		cfg.config_add_error(out, "fps must be a number")
+	}
+	pop(L, 1)
+}
+
 // lua_load_config evaluates the Lua file at path into a fresh Config. On
 // syntax or runtime errors it returns ok=false with the error text; the
 // returned Config is still valid (defaults plus any fields read before the
@@ -441,7 +459,19 @@ load_keys :: proc(L: ^l.State, out: ^cfg.Config) {
 // default_socket is used for daemon.socket_path when the script leaves it
 // unset.
 lua_load_config :: proc(lu: ^Lua, path: string, default_socket: string) -> (out: cfg.Config, ok: bool, err: string) {
-	out = cfg.default_config()
+	return lua_load_config_with_base(lu, path, default_socket, cfg.default_config())
+}
+
+// lua_load_config_with_base evaluates path on top of base, which is normally
+// built from default_config plus desktop defaults. Ownership of base moves
+// into the returned Config. Explicit Lua values override base values.
+lua_load_config_with_base :: proc(
+	lu: ^Lua,
+	path: string,
+	default_socket: string,
+	base: cfg.Config,
+) -> (out: cfg.Config, ok: bool, err: string) {
+	out = base
 	if len(default_socket) > 0 {
 		delete(out.daemon.socket_path)
 		out.daemon.socket_path = strings.clone(default_socket)
@@ -454,8 +484,8 @@ lua_load_config :: proc(lu: ^Lua, path: string, default_socket: string) -> (out:
 	L := lu.L
 	l.settop(L, 0)
 	// Each load starts from fresh config globals so removing a section from
-	// the file restores its compiled default on reload.
-	clear_tables := [6]cstring{"font", "window", "colors", "scrollback", "keys", "daemon"}
+	// the file restores its default on reload.
+	clear_tables := [7]cstring{"font", "window", "colors", "scrollback", "keys", "daemon", "fps"}
 	for name in clear_tables {
 		l.pushnil(L)
 		l.setglobal(L, name)
@@ -485,6 +515,7 @@ lua_load_config :: proc(lu: ^Lua, path: string, default_socket: string) -> (out:
 	load_colors(L, &out)
 	load_scrollback(L, &out)
 	load_daemon(L, &out)
+	load_fps(L, &out)
 	load_keys(L, &out)
 	l.settop(L, 0)
 	return out, true, ""

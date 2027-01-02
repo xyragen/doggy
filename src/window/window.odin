@@ -261,6 +261,21 @@ window_tick :: proc(w: ^Window) {
 	}
 }
 
+// window_refresh_rate returns the current display refresh rate in Hz when the
+// backend knows it, or 0 otherwise.
+window_refresh_rate :: proc(w: ^Window) -> f32 {
+	if w == nil {
+		return 0
+	}
+	switch w.backend {
+	case .X11:
+		return 0
+	case .Wayland:
+		return wl_refresh_rate(w)
+	}
+	return 0
+}
+
 // window_swap presents the current GL framebuffer.
 window_swap :: proc(w: ^Window) {
 	if w == nil {

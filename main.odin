@@ -89,6 +89,7 @@ App :: struct {
 	daemon_active: bool,
 
 	// Render scheduling and input state.
+	frame_interval:   f64,
 	dirty:            bool,
 	focused:          bool,
 	blink_on:         bool,
@@ -100,10 +101,40 @@ App :: struct {
 	last_click_col:   int,
 }
 
-// FRAME_INTERVAL locks presentation pacing to 60 frames per second. Poll waits
-// for the next tick so input and PTY reads are serviced only between frames,
-// and dirty tracking skips rendering when nothing changed.
-FRAME_INTERVAL :: 1.0 / 60.0
+// DEFAULT_FRAME_INTERVAL is the fallback when neither fps nor a display
+// refresh rate is available. Poll waits for the next tick so input and PTY
+// reads are serviced only between frames, and dirty tracking skips rendering
+// when nothing changed.
+DEFAULT_FRAME_INTERVAL :: 1.0 / 60.0
+
+// update_frame_interval picks the frame interval from the fps setting, or the
+// display refresh rate when fps is 0 (automatic).
+update_frame_interval :: proc(a: ^App) {
+	fps := a.cfg.fps
+	if fps <= 0 {
+		fps = 60
+		if a.win != nil {
+			if rate := window.window_refresh_rate(a.win); rate > 1 {
+				fps = rate
+			}
+		}
+	}
+	a.frame_interval = 1.0 / f64(fps)
+}
+
+// base_config builds compiled defaults with the desktop font and colors, the
+// default daemon socket, and the loaded config path.
+base_config :: proc(a: ^App) -> cfg.Config {
+	base := cfg.default_config()
+	cfg.apply_desktop_defaults(&base)
+	if len(a.default_socket) > 0 {
+		delete(base.daemon.socket_path)
+		base.daemon.socket_path = strings.clone(a.default_socket)
+	}
+	delete(base.loaded_path)
+	base.loaded_path = strings.clone(a.config_path)
+	return base
+}
 
 USAGE :: "Usage: doggy [options]\n" +
 	"  --config PATH   read configuration from PATH\n" +
@@ -182,10 +213,11 @@ lua_log_cb :: proc(user: rawptr, msg: string) {
 // load_config_at_startup reads the Lua config file when present and builds
 // the initial Config, falling back to compiled defaults on any error.
 load_config_at_startup :: proc(a: ^App) {
+	base := base_config(a)
 	if len(a.config_path) > 0 {
 		if data, err := os.read_entire_file(a.config_path, context.allocator); err == nil {
 			a.config_source = data
-			out, ok, lerr := lua.lua_load_config(&a.lu, a.config_path, a.default_socket)
+			out, ok, lerr := lua.lua_load_config_with_base(&a.lu, a.config_path, a.default_socket, base)
 			a.cfg = out
 			if !ok {
 				push_diag_fmt(a, "config: %s", lerr)
@@ -197,11 +229,7 @@ load_config_at_startup :: proc(a: ^App) {
 			return
 		}
 	}
-	a.cfg = cfg.default_config()
-	delete(a.cfg.daemon.socket_path)
-	a.cfg.daemon.socket_path = strings.clone(a.default_socket)
-	delete(a.cfg.loaded_path)
-	a.cfg.loaded_path = strings.clone(a.config_path)
+	a.cfg = base
 }
 
 // check_config_reload polls the config file contents and reloads when they
@@ -224,7 +252,8 @@ check_config_reload :: proc(a: ^App) {
 }
 
 reload_config :: proc(a: ^App) {
-	out, ok, lerr := lua.lua_load_config(&a.lu, a.config_path, a.default_socket)
+	base := base_config(a)
+	out, ok, lerr := lua.lua_load_config_with_base(&a.lu, a.config_path, a.default_socket, base)
 	if !ok {
 		push_diag_fmt(a, "config: %s", lerr)
 		delete(lerr)
@@ -241,6 +270,7 @@ reload_config :: proc(a: ^App) {
 apply_config :: proc(a: ^App, next: cfg.Config) {
 	old := a.cfg
 	a.cfg = next
+	update_frame_interval(a)
 
 	vt.terminal_set_palette(&a.term, a.cfg.colors.palette)
 	vt.terminal_set_defaults(
@@ -553,6 +583,7 @@ main :: proc() {
 	a.running = true
 	a.focused = true
 	a.dirty = true
+	a.frame_interval = DEFAULT_FRAME_INTERVAL
 	a.blink_on = true
 	a.last_blink = now_seconds()
 	a.diag = make([dynamic]string)
@@ -595,6 +626,7 @@ main :: proc() {
 		os.exit(1)
 	}
 	a.win = win
+	update_frame_interval(a)
 	window.window_set_opacity(win, a.cfg.window.opacity)
 	window.window_set_decorations(win, a.cfg.window.decorations)
 
@@ -706,9 +738,9 @@ main :: proc() {
 		if frame_now < next_frame {
 			continue
 		}
-		next_frame += FRAME_INTERVAL
+		next_frame += a.frame_interval
 		if next_frame < frame_now {
-			next_frame = frame_now + FRAME_INTERVAL
+			next_frame = frame_now + a.frame_interval
 		}
 		window.window_tick(win)
 		for i in 0 ..< len(win.events) {

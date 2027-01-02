@@ -9,6 +9,31 @@ import "core:testing"
 import config "../src/config"
 
 @(test)
+test_desktop_parsers :: proc(t: ^testing.T) {
+	kde := `[General]
+fixed=JetBrainsMono Nerd Font,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+other=no
+`
+	fam, pt, ok := config.parse_kde_fixed_font(kde)
+	testing.expect(t, ok, "kde fixed font parsed")
+	testing.expect_value(t, fam, "JetBrainsMono Nerd Font")
+	testing.expect(t, abs(pt - 11) < 0.001, "kde point size parsed")
+	_, _, ok = config.parse_kde_fixed_font("[Colors:Window]\nBackgroundNormal=#123456\n")
+	testing.expect(t, !ok, "missing fixed key rejected")
+
+	scss := "$term0: #1A1A1A;\n$term7: #CFDBCF;\n$onSecondaryContainer: #E2E2E2;\n"
+	col, cok := config.scss_color(scss, "term0")
+	testing.expect(t, cok, "scss color parsed")
+	testing.expect_value(t, col, u32(0xFF1A1A1A))
+	col, cok = config.scss_color(scss, "term7")
+	testing.expect(t, cok, "scss foreground parsed")
+	testing.expect_value(t, col, u32(0xFFCFDBCF))
+	_, cok = config.scss_color(scss, "missing")
+	testing.expect(t, !cok, "missing scss variable rejected")
+}
+
+
+@(test)
 test_config_defaults :: proc(t: ^testing.T) {
 	c := config.default_config()
 	defer config.config_destroy(&c)

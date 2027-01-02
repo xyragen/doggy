@@ -65,6 +65,9 @@ Config :: struct {
 	colors:     Colors_Config,
 	scrollback: Scrollback_Config,
 	daemon:     Daemon_Config,
+	// fps caps presentation. 0 selects the display refresh rate, falling
+	// back to 60 when the backend does not report one.
+	fps:        f32,
 	keybinds:   [dynamic]Keybind,
 	errors:     [dynamic]string,
 	loaded_path: string,
@@ -265,6 +268,7 @@ default_config :: proc() -> Config {
 		enabled     = false,
 		socket_path = default_socket_path(0),
 	}
+	c.fps = 0
 	c.loaded_path = strings.clone("")
 	c.keybinds = make([dynamic]Keybind)
 	c.errors = make([dynamic]string)
