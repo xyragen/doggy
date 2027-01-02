@@ -759,6 +759,7 @@ Output_Listener :: struct {
 	geometry: #type proc "c" (data: rawptr, output: rawptr, x: i32, y: i32, physical_width: i32, physical_height: i32, subpixel: i32, make: cstring, model: cstring, transform: i32),
 	mode:     #type proc "c" (data: rawptr, output: rawptr, flags: u32, width: i32, height: i32, refresh: i32),
 	done:     #type proc "c" (data: rawptr, output: rawptr),
+	scale:    #type proc "c" (data: rawptr, output: rawptr, factor: i32),
 }
 
 Text_Input_Listener :: struct {
@@ -1071,6 +1072,10 @@ output_mode :: proc "c" (data: rawptr, output: rawptr, flags: u32, width: i32, h
 
 @(private = "file")
 output_done :: proc "c" (data: rawptr, output: rawptr) {
+}
+
+@(private = "file")
+output_scale :: proc "c" (data: rawptr, output: rawptr, factor: i32) {
 }
 
 @(private = "file")
@@ -1768,7 +1773,7 @@ wl_create :: proc(w: ^Window, title: string) -> string {
 	ww.repeat_delay = 400
 
 	ww.registry_listener = Registry_Listener{global = registry_global, global_remove = registry_global_remove}
-	ww.output_listener = Output_Listener{geometry = output_geometry, mode = output_mode, done = output_done}
+	ww.output_listener = Output_Listener{geometry = output_geometry, mode = output_mode, done = output_done, scale = output_scale}
 	ww.seat_listener = Seat_Listener{capabilities = seat_capabilities, name = seat_name}
 	ww.keyboard_listener = Keyboard_Listener{
 		keymap      = keyboard_keymap,
