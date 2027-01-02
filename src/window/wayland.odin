@@ -1114,6 +1114,7 @@ keyboard_leave :: proc "c" (data: rawptr, kb: rawptr, serial: u32, surface: rawp
 	ww.serial = serial
 	ww.keyboard_focused = false
 	ww.repeat_active = false
+	ww.keys_down = {}
 	stage_event(ww, Event{kind = .Focus_Out})
 	if ww.text_input != nil {
 		zwp_text_input_v3_disable(ww.text_input)
@@ -2349,6 +2350,9 @@ wl_pump :: proc(w: ^Window) {
 			break
 		}
 		_ = round
+	}
+	if !display_failed && wl_display_dispatch_pending(dpy) < 0 {
+		display_failed = true
 	}
 	if display_failed {
 		stage_event(ww, Event{kind = .Close})

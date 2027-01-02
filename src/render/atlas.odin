@@ -134,8 +134,8 @@ atlas_get :: proc(a: ^Atlas, face_idx: u8, glyph_id: u32) -> (g: Glyph, ok: bool
 		a.glyphs[key] = g
 		return g, true
 	}
-	if bw + 2 > a.size {
-		// Wider than the atlas: clamp is not useful, report failure.
+	if bw + 2 > a.size || bh + 2 > a.size {
+		// Larger than the atlas: report failure instead of writing out of bounds.
 		return {}, false
 	}
 	if a.cx + bw + 1 > a.size {
