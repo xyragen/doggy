@@ -27,6 +27,9 @@ repository.
   `DOGGY_BACKEND`.
 - UTF-8 text, wide characters, DEC line drawing charset, 256-color and 24-bit
   TrueColor, underline styles, strikethrough and overline.
+- Block elements and shades, including the legacy upper and right block
+  characters used by cava, are drawn as exact cell geometry so bars tile
+  without seams.
 - DA1, DA2, and XTGETTCAP replies advertising TrueColor, bracketed paste,
   synchronized output, and the kitty keyboard protocol. `TERM` defaults to
   `xterm-256color`.
@@ -38,8 +41,9 @@ repository.
   URL detection with Ctrl+click, and a confirmation prompt before closing
   when enabled.
 - Blinking cursor driven by a timer, faint text dimming, synchronized output
-  frame holding, and a fixed 60 Hz frame clock with dirty tracking. Buffer
-  swaps stay non-blocking so input and PTY reads are never stalled.
+  frame holding, and display-refresh frame pacing with dirty tracking. The
+  top-level `fps` setting caps the rate; buffer swaps stay non-blocking so
+  input and PTY reads are never stalled.
 - Alternate-screen wheel scrolling with mode 1007 (wheel events become arrow
   keys) and non-blocking buffer swaps so hidden windows cannot stall the
   event loop.
@@ -134,9 +138,13 @@ replaced only when no daemon answers on it.
 
 ## Configuration
 
-Doggy reads `~/.config/doggy/init.lua`. A missing file or missing key keeps
-the compiled default. Syntax errors fall back to defaults and show a
-  diagnostic overlay and a stderr line. Field type errors and out-of-range
+Doggy reads `~/.config/doggy/init.lua`. When the file or a key is missing,
+font and colors first come from the desktop: the fixed-width font in KDE's
+`kdeglobals` (`[General] fixed`) and the terminal palette Quickshell generates
+from the Material You wallpaper theme (`material_colors.scss` in the
+Quickshell state directory). If those files are missing, compiled defaults are
+used. The desktop files are read at startup and on each config reload. Syntax
+errors fall back to defaults and show a diagnostic overlay and a stderr line. Field type errors and out-of-range
   values are clamped and reported without stopping the terminal. The file is
   checked once per second; a change reloads colors, scrollback capacity, font
   metrics, opacity, and key bindings while sessions keep running. Each reload
@@ -147,8 +155,8 @@ the compiled default. Syntax errors fall back to defaults and show a
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `family` | `"monospace"` | Regular font family |
-| `size` | `13` | Pixel size, clamped to 4..96 |
+| `family` | `"monospace"` or desktop fixed font | Regular font family |
+| `size` | `13` or desktop fixed font size | Pixel size, clamped to 4..96; KDE point sizes convert at 96 DPI |
 | `bold_family` | `""` | Optional bold family |
 | `italic_family` | `""` | Optional italic family |
 | `ligatures` | `true` | Enable ligature shaping |
@@ -171,9 +179,17 @@ the compiled default. Syntax errors fall back to defaults and show a
 `"#rgb"` or `"#rrggbb"` strings. `palette` is a table of 16 colors; both
 `palette[0..15]` and one-based arrays are accepted.
 
-Defaults: foreground `#d4d4d4`, background `#1e1e1e`, cursor `#ffffff`,
-selection foreground `#ffffff`, selection background `#264f78`, and a
-standard 16-color ANSI palette.
+Compiled defaults: foreground `#d4d4d4`, background `#1e1e1e`, cursor
+`#ffffff`, selection foreground `#ffffff`, selection background `#264f78`, and
+a standard 16-color ANSI palette. With a Quickshell Material You theme,
+`term0`..`term15` supply the palette, `term0` and `term7` the background and
+foreground, and `onSecondaryContainer` and `secondaryContainer` the selection.
+
+### `fps`
+
+Top-level `fps` caps presentation. `0` (the default) uses the display refresh
+rate reported by the Wayland output, with 60 as fallback. Values are clamped
+to 0..1000.
 
 ### `scrollback`
 

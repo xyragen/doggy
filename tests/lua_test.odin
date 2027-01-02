@@ -78,6 +78,7 @@ colors = {
 }
 scrollback = { lines = 5000, multiplier = 2.5 }
 daemon = { enabled = true, socket_path = "/tmp/doggy_test.sock" }
+fps = 144
 keys = {
     ["ctrl+shift+c"] = "copy",
     ["ctrl+alt+k"] = function()
@@ -130,6 +131,7 @@ doggy.on("startup", function() doggy.log("startup event") end)
 	testing.expect(t, abs(out.scrollback.multiplier - 2.5) < 0.001, "multiplier parsed")
 	testing.expect(t, out.daemon.enabled, "daemon enabled")
 	testing.expect_value(t, out.daemon.socket_path, "/tmp/doggy_test.sock")
+	testing.expect_value(t, out.fps, f32(144))
 
 	action, ref, found := cfg.config_find_binding(&out, "ctrl+shift+c")
 	testing.expect(t, found, "copy binding present")
@@ -183,6 +185,7 @@ window = { padding = 1000, opacity = 4.0, decorations = "yes" }
 colors = { background = "#zzzzzz", palette = { [0] = "#010101", [1] = 123 } }
 scrollback = { lines = -5 }
 daemon = { enabled = true, socket_path = "../escape.sock" }
+fps = "fast"
 keys = { ["ctrl+k"] = "not_an_action", ["ctrl+j"] = 42, ["ctrl+l"] = "paste" }
 `
 	err := os.write_entire_file(path, transmute([]u8)script)
@@ -207,6 +210,7 @@ keys = { ["ctrl+k"] = "not_an_action", ["ctrl+j"] = 42, ["ctrl+l"] = "paste" }
 	testing.expect_value(t, out.colors.palette[0], u32(0xFF010101))
 	testing.expect_value(t, out.colors.palette[1], u32(0xFFCD0000))
 	testing.expect_value(t, out.scrollback.lines, 0)
+	testing.expect_value(t, out.fps, f32(0))
 	testing.expect(t, out.daemon.enabled, "daemon enabled kept")
 	testing.expect_value(t, out.daemon.socket_path, "/tmp/default_socket.sock")
 	action, _, found := cfg.config_find_binding(&out, "ctrl+l")
