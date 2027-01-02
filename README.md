@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="Doggy logo" width="280">
+</p>
+
 # doggy
 
 Doggy is a GPU-accelerated, scriptable terminal emulator written in Odin. The
@@ -47,6 +51,7 @@ repository.
 
 ## Repository layout
 
+- `assets/`: logo used in this README.
 - `main.odin`, `input.odin`, `actions.odin`, `daemon_client.odin`: frontend
   entry point, key and mouse handling, actions, search and selection, and
   daemon client.
