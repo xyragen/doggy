@@ -126,11 +126,12 @@ MARK_BG         :: u32(0xFFFFD75F)
 MARK_CURRENT_BG :: u32(0xFFFF9E64)
 MARK_FG         :: u32(0xFF1E1E1E)
 
-// is_block_element reports whether cp is a Unicode Block Elements character
-// (U+2580..U+259F). These are drawn as cell geometry instead of font glyphs so
-// bars and meters tile without seams across cells.
+// is_block_element reports whether cp is a block fill character: Unicode
+// Block Elements (U+2580..U+259F) or the partial upper and right blocks from
+// Symbols for Legacy Computing (U+1FB82..U+1FB8B). These are drawn as cell
+// geometry instead of font glyphs so bars and meters tile without seams.
 is_block_element :: proc(cp: u32) -> bool {
-	return cp >= 0x2580 && cp <= 0x259F
+	return (cp >= 0x2580 && cp <= 0x259F) || (cp >= 0x1FB82 && cp <= 0x1FB8B)
 }
 
 color_f4 :: proc(c: u32) -> [4]f32 {
@@ -190,6 +191,26 @@ emit_block_element :: proc(r: ^Renderer, cp: u32, x, y, w, h: f32, fg: u32, soli
 		push_block_quad(r, x, y, w, eighth_h, fg, 1, solid_uv)
 	case 0x2595: // right one eighth
 		push_block_quad(r, x + w - eighth_w, y, eighth_w, h, fg, 1, solid_uv)
+	case 0x1FB82 ..= 0x1FB86: // upper quarter, 3/8, 5/8, 3/4, 7/8
+		n: f32
+		switch cp {
+		case 0x1FB82: n = 2
+		case 0x1FB83: n = 3
+		case 0x1FB84: n = 5
+		case 0x1FB85: n = 6
+		case 0x1FB86: n = 7
+		}
+		push_block_quad(r, x, y, w, eighth_h * n, fg, 1, solid_uv)
+	case 0x1FB87 ..= 0x1FB8B: // right quarter, 3/8, 5/8, 3/4, 7/8
+		n: f32
+		switch cp {
+		case 0x1FB87: n = 2
+		case 0x1FB88: n = 3
+		case 0x1FB89: n = 5
+		case 0x1FB8A: n = 6
+		case 0x1FB8B: n = 7
+		}
+		push_block_quad(r, x + w - eighth_w * n, y, eighth_w * n, h, fg, 1, solid_uv)
 	case 0x2596 ..= 0x259F: // quadrant blocks
 		mask: u8
 		switch cp {
