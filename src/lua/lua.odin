@@ -121,11 +121,11 @@ lua_open :: proc(
 	helper_c := strings.clone_to_cstring(on_helper)
 	defer delete(helper_c)
 	if l.L_loadstring(L, helper_c) != .OK || l.pcall(L, 0, 0, 0) != 0 {
-		msg := string(l.tostring(L, -1))
+		err := fmt.aprintf("doggy helper failed: %s", string(l.tostring(L, -1)))
 		pop(L, 1)
 		l.close(L)
 		lu.L = nil
-		return false, fmt.aprintf("doggy helper failed: %s", msg)
+		return false, err
 	}
 	lu.loaded = true
 	return true, ""
@@ -408,6 +408,10 @@ load_keys :: proc(L: ^l.State, out: ^cfg.Config) {
 		if vt == l.TSTRING {
 			action := string(l.tostring(L, -1))
 			if cfg.is_known_action(action) {
+				_, old_ref, existed := cfg.config_find_binding(out, combo)
+				if existed && old_ref >= 0 {
+					l.L_unref(L, l.REGISTRYINDEX, old_ref)
+				}
 				cfg.config_set_keybind(out, combo, action)
 			} else {
 				cfg.config_add_error(out, "unknown key action '%s' for '%s'", action, combo)
@@ -415,6 +419,10 @@ load_keys :: proc(L: ^l.State, out: ^cfg.Config) {
 		} else if vt == l.TFUNCTION {
 			l.pushvalue(L, -1)
 			ref := l.L_ref(L, l.REGISTRYINDEX)
+			_, old_ref, existed := cfg.config_find_binding(out, combo)
+			if existed && old_ref >= 0 {
+				l.L_unref(L, l.REGISTRYINDEX, old_ref)
+			}
 			cfg.config_set_keybind(out, combo, "", ref)
 		} else {
 			cfg.config_add_error(out, "keys entry '%s' must be an action string or function", combo)

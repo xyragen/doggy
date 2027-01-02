@@ -152,7 +152,7 @@ parse_color :: proc(s: string) -> (color: u32, ok: bool) {
 // shift, super; the key is lowercased.
 normalize_combo :: proc(combo: string) -> string {
 	trimmed := strings.trim_space(combo)
-	plus_key := false
+	plus_key := trimmed == "+"
 	if len(trimmed) >= 2 && trimmed[len(trimmed) - 1] == '+' && trimmed[len(trimmed) - 2] == '+' {
 		plus_key = true
 		trimmed = trimmed[:len(trimmed) - 1]
@@ -162,9 +162,10 @@ normalize_combo :: proc(combo: string) -> string {
 	ctrl, alt, shift, super := false, false, false, false
 	key_buf: [128]u8
 	key_len := 0
+	low_buf: [128]u8
 	for raw in parts {
 		t := strings.trim_space(raw)
-		if len(t) == 0 || len(t) > len(key_buf) {
+		if len(t) == 0 || len(t) > len(low_buf) {
 			continue
 		}
 		for i in 0 ..< len(t) {
@@ -172,9 +173,9 @@ normalize_combo :: proc(combo: string) -> string {
 			if c >= 'A' && c <= 'Z' {
 				c += 32
 			}
-			key_buf[i] = c
+			low_buf[i] = c
 		}
-		p := string(key_buf[:len(t)])
+		p := string(low_buf[:len(t)])
 		switch p {
 		case "ctrl", "control", "ctl":
 			ctrl = true
@@ -185,8 +186,7 @@ normalize_combo :: proc(combo: string) -> string {
 		case "super", "win", "cmd":
 			super = true
 		case "page_up", "page-up":
-			key_buf[0] = 'p'; key_buf[1] = 'a'; key_buf[2] = 'g'; key_buf[3] = 'e'
-			key_buf[4] = 'u'; key_buf[5] = 'p'
+			copy(key_buf[:6], "pageup")
 			key_len = 6
 		case "page_down", "page-down":
 			copy(key_buf[:8], "pagedown")
@@ -194,17 +194,21 @@ normalize_combo :: proc(combo: string) -> string {
 		case "enter":
 			copy(key_buf[:6], "return")
 			key_len = 6
+		case "plus":
+			key_buf[0] = 'e'; key_buf[1] = 'q'; key_buf[2] = 'u'; key_buf[3] = 'a'
+			key_buf[4] = 'l'
+			key_len = 5
 		case:
+			copy(key_buf[:len(t)], p)
 			key_len = len(t)
 		}
 	}
-	key := string(key_buf[:key_len])
 	if plus_key {
-		key = "equal"
+		copy(key_buf[:5], "equal")
+		key_len = 5
 	}
+	key := string(key_buf[:key_len])
 	switch key {
-	case "+", "plus":
-		key = "equal"
 	case "_", "underscore":
 		key = "minus"
 	}

@@ -405,6 +405,7 @@ x11_set_title :: proc(w: ^X11_Window, title: string) {
 		return
 	}
 	ctitle := strings.clone_to_cstring(title)
+	defer delete(ctitle)
 	xlib.StoreName(w.dpy, w.win, ctitle)
 	utf8 := w.atoms.utf8_string
 	if utf8 == 0 {
@@ -691,13 +692,27 @@ x11_ime_preedit_draw :: proc "c" (xim: xlib.XIM, client_data: rawptr, call_data:
 		}
 	}
 	if truncated {
-		// Drop a partial UTF-8 sequence at the truncation point.
-		for next_len > 0 && (next[next_len - 1] & 0xC0) == 0x80 {
-			next_len -= 1
+		// Drop only a partial UTF-8 sequence at the truncation point.
+		cut := next_len
+		pos := cut
+		for pos > 0 && (next[pos - 1] & 0xC0) == 0x80 {
+			pos -= 1
 		}
-		if next_len > 0 {
-			next_len -= 1
+		if pos > 0 {
+			lead := next[pos - 1]
+			expected := 1
+			if (lead & 0xF8) == 0xF0 {
+				expected = 4
+			} else if (lead & 0xF0) == 0xE0 {
+				expected = 3
+			} else if (lead & 0xE0) == 0xC0 {
+				expected = 2
+			}
+			if cut - (pos - 1) < expected {
+				cut = pos - 1
+			}
 		}
+		next_len = cut
 	}
 	w.preedit_len = next_len
 	for i in 0 ..< next_len {

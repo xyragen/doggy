@@ -68,16 +68,39 @@ adjust_font_size :: proc(a: ^App, info: window.Key_Info) {
 	rebuild_fonts(a)
 }
 
-// spawn_new_window forks and execs a fresh doggy process.
-spawn_new_window :: proc(a: ^App) {
+// spawn_detached starts argv in a new session with a double fork so the
+// parent never keeps a zombie child around.
+@(private = "file")
+spawn_detached :: proc(argv: [^]cstring) -> bool {
 	pid := sys.fork()
-	if pid == 0 {
-		sys.close_extra_fds()
-		argv := [3]cstring{cstring("/proc/self/exe"), cstring("--new-session"), nil}
-		sys.execvp(argv[0], &argv[0])
+	if pid < 0 {
+		return false
+	}
+	if pid > 0 {
+		status: i32
+		sys.waitpid(pid, &status, 0)
+		return true
+	}
+	sys.setsid()
+	pid2 := sys.fork()
+	if pid2 > 0 {
+		sys._exit(0)
+	}
+	if pid2 < 0 {
 		sys._exit(127)
 	}
-	_ = a
+	sys.close_extra_fds()
+	sys.execvp(argv[0], argv)
+	sys._exit(127)
+	return false
+}
+
+// spawn_new_window forks and execs a fresh doggy process.
+spawn_new_window :: proc(a: ^App) {
+	argv := [3]cstring{cstring("/proc/self/exe"), cstring("--new-session"), nil}
+	if !spawn_detached(&argv[0]) {
+		push_diag_str(a, "cannot start new window")
+	}
 }
 
 // ------------------------------------------------------------ selection
@@ -359,13 +382,8 @@ open_url :: proc(url: string) {
 	}
 	curl := strings.clone_to_cstring(url)
 	defer delete(curl)
-	pid := sys.fork()
-	if pid == 0 {
-		sys.close_extra_fds()
-		argv := [2]cstring{curl, nil}
-		sys.execvp("xdg-open", &argv[0])
-		sys._exit(127)
-	}
+	argv := [2]cstring{curl, nil}
+	_ = spawn_detached(&argv[0])
 }
 
 // ------------------------------------------------------------ overlays

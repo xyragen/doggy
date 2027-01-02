@@ -105,6 +105,7 @@ foreign libc {
 	signal :: proc(sig: i32, handler: rawptr) -> rawptr ---
 	unlink :: proc(path: cstring) -> i32 ---
 	chmod :: proc(path: cstring, mode: u32) -> i32 ---
+	readlink :: proc(path: cstring, buf: rawptr, bufsiz: uint) -> int ---
 	socket :: proc(domain, type, protocol: i32) -> i32 ---
 	bind :: proc(fd: i32, addr: ^Sockaddr_Un, len: u32) -> i32 ---
 	listen :: proc(fd: i32, backlog: i32) -> i32 ---

@@ -58,12 +58,17 @@ test_config_color_parse :: proc(t: ^testing.T) {
 
 @(test)
 test_config_combo_and_bindings :: proc(t: ^testing.T) {
-	checks := [5][2]string{
+	checks := [10][2]string{
 		{"Shift+Ctrl+C", "ctrl+shift+c"},
 		{" Meta + Page_Up ", "alt+pageup"},
 		{"ctrl+shift++", "ctrl+shift+equal"},
 		{"Ctrl+0", "ctrl+0"},
 		{"ctrl+alt+shift+x", "ctrl+alt+shift+x"},
+		{"page_up+ctrl", "ctrl+pageup"},
+		{"enter+shift", "shift+return"},
+		{"plus", "equal"},
+		{"+", "equal"},
+		{"underscore+alt", "alt+minus"},
 	}
 	for check in checks {
 		got := config.normalize_combo(check[0])

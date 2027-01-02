@@ -11,10 +11,12 @@
 
 package render
 
+import "core:fmt"
 import "core:os"
 import "core:strings"
 import gl "vendor:OpenGL"
 import grid "../grid"
+import sys "../sys"
 
 Instance :: struct {
 	pos:   [2]f32,
@@ -143,16 +145,57 @@ push_quad :: proc(r: ^Renderer, pos: [2]f32, size: [2]f32, color: [4]f32, uv: [4
 }
 
 @(private = "file")
+load_path :: proc(path: string) -> (data: []u8, ok: bool) {
+	d, err := os.read_entire_file(path, context.allocator)
+	return d, err == nil
+}
+
+// load_file finds a shader next to the working tree, in DOGGY_SHADERS, or in
+// the installed share directory relative to the executable.
+@(private = "file")
 load_file :: proc(name: string) -> (data: []u8, ok: bool) {
-	candidates := [4]string{
-		name,
-		strings.concatenate({"shaders/", name}),
-		strings.concatenate({"../shaders/", name}),
-		strings.concatenate({"/usr/local/share/doggy/shaders/", name}),
+	if env := sys.get_env("DOGGY_SHADERS"); len(env) > 0 {
+		path := fmt.aprintf("%s/%s", env, name)
+		d, found := load_path(path)
+		delete(path)
+		if found {
+			return d, true
+		}
 	}
-	for path in candidates {
-		d, err := os.read_entire_file(path, context.allocator)
-		if err == nil {
+	if d, found := load_path(name); found {
+		return d, true
+	}
+	for prefix in ([2]string{"shaders/", "../shaders/"}) {
+		path := strings.concatenate({prefix, name})
+		d, found := load_path(path)
+		delete(path)
+		if found {
+			return d, true
+		}
+	}
+	exe_buf: [4096]u8
+	if n := sys.readlink("/proc/self/exe", rawptr(&exe_buf[0]), uint(len(exe_buf) - 1)); n > 0 {
+		exe := string(exe_buf[:int(n)])
+		slash := -1
+		for i in 0 ..< len(exe) {
+			if exe[i] == '/' {
+				slash = i
+			}
+		}
+		if slash >= 0 {
+			path := fmt.aprintf("%s/../share/doggy/shaders/%s", exe[:slash], name)
+			d, found := load_path(path)
+			delete(path)
+			if found {
+				return d, true
+			}
+		}
+	}
+	for dir in ([2]string{"/usr/local/share/doggy/shaders", "/usr/share/doggy/shaders"}) {
+		path := fmt.aprintf("%s/%s", dir, name)
+		d, found := load_path(path)
+		delete(path)
+		if found {
 			return d, true
 		}
 	}
@@ -172,6 +215,7 @@ log_string :: proc(buf: []u8) -> string {
 compile_shader :: proc(kind: u32, src: []u8) -> (shader: u32, log: string) {
 	shader = gl.CreateShader(kind)
 	cstr := strings.clone_to_cstring(string(src))
+	defer delete(cstr)
 	ptr := cstr
 	gl.ShaderSource(shader, 1, &ptr, nil)
 	gl.CompileShader(shader)
@@ -270,6 +314,7 @@ renderer_init :: proc(r: ^Renderer, font: ^Font, atlas: ^Atlas) -> (ok: bool, er
 	gl.BlendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE)
 
 	if !renderer_bind_atlas(r, atlas) {
+		renderer_destroy(r)
 		return false, "failed to create atlas texture"
 	}
 	r.loaded = true
@@ -552,6 +597,11 @@ renderer_render :: proc(r: ^Renderer, frame: ^Frame) {
 
 	// Keep one row cache slot per visible row.
 	if len(r.row_cache) != frame.rows {
+		if frame.rows < len(r.row_cache) {
+			for i in frame.rows ..< len(r.row_cache) {
+				delete(r.row_cache[i].glyphs)
+			}
+		}
 		resize(&r.row_cache, frame.rows)
 		for i in 0 ..< len(r.row_cache) {
 			r.row_cache[i].valid = false

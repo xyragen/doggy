@@ -676,12 +676,13 @@ handle_key :: proc(a: ^App, ev: ^window.Event) {
 // handle_ime_commit delivers committed input method text to the child or to
 // the open search overlay, like typed key text.
 handle_ime_commit :: proc(a: ^App, ev: ^window.Event) {
-	if ev.text_len == 0 || a.confirm_pending {
+	n := min(ev.text_len, len(ev.text))
+	if n == 0 || a.confirm_pending {
 		return
 	}
 	if a.search_open {
 		added := false
-		for i in 0 ..< ev.text_len {
+		for i in 0 ..< n {
 			b := ev.text[i]
 			if b >= 0x20 && b < 0x7F && a.search_len < len(a.search_query) {
 				a.search_query[a.search_len] = b
@@ -702,13 +703,14 @@ handle_ime_commit :: proc(a: ^App, ev: ^window.Event) {
 	if a.view_offset != 0 {
 		a.view_offset = 0
 	}
-	send_input(a, ev.text[:ev.text_len])
+	send_input(a, ev.text[:n])
 }
 
 // handle_ime_preedit shows the in progress composition text at the cursor.
 handle_ime_preedit :: proc(a: ^App, ev: ^window.Event) {
-	a.preedit_len = ev.text_len
-	for i in 0 ..< ev.text_len {
+	n := min(ev.text_len, len(a.preedit))
+	a.preedit_len = n
+	for i in 0 ..< n {
 		a.preedit[i] = ev.text[i]
 	}
 	a.preedit_active = a.preedit_len > 0
