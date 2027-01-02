@@ -126,6 +126,13 @@ MARK_BG         :: u32(0xFFFFD75F)
 MARK_CURRENT_BG :: u32(0xFFFF9E64)
 MARK_FG         :: u32(0xFF1E1E1E)
 
+// is_block_element reports whether cp is a Unicode Block Elements character
+// (U+2580..U+259F). These are drawn as cell geometry instead of font glyphs so
+// bars and meters tile without seams across cells.
+is_block_element :: proc(cp: u32) -> bool {
+	return cp >= 0x2580 && cp <= 0x259F
+}
+
 color_f4 :: proc(c: u32) -> [4]f32 {
 	a := f32((c >> 24) & 0xFF) / 255.0
 	if a == 0 {
@@ -142,6 +149,74 @@ color_f4 :: proc(c: u32) -> [4]f32 {
 @(private = "file")
 push_quad :: proc(r: ^Renderer, pos: [2]f32, size: [2]f32, color: [4]f32, uv: [4]f32) {
 	append(&r.instances, Instance{pos = pos, size = size, color = color, uv = uv})
+}
+
+@(private = "file")
+push_block_quad :: proc(r: ^Renderer, x, y, w, h: f32, fg: u32, alpha: f32, solid_uv: [4]f32) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	c := color_f4(fg)
+	c[3] *= alpha
+	push_quad(r, {x, y}, {w, h}, c, solid_uv)
+}
+
+// emit_block_element draws one U+2580..U+259F character into the cell rect
+// (x, y, w, h) using the foreground color. Shades use partial alpha.
+@(private = "file")
+emit_block_element :: proc(r: ^Renderer, cp: u32, x, y, w, h: f32, fg: u32, solid_uv: [4]f32) {
+	eighth_w := w / 8.0
+	eighth_h := h / 8.0
+	half_w := w * 0.5
+	half_h := h * 0.5
+	switch cp {
+	case 0x2580: // upper half
+		push_block_quad(r, x, y, w, half_h, fg, 1, solid_uv)
+	case 0x2581 ..= 0x2588: // lower one eighth .. full block
+		n := f32(cp - 0x2580)
+		push_block_quad(r, x, y + h - eighth_h * n, w, eighth_h * n, fg, 1, solid_uv)
+	case 0x2589 ..= 0x258F: // left seven eighths .. left one eighth
+		n := f32(0x2590 - cp)
+		push_block_quad(r, x, y, eighth_w * n, h, fg, 1, solid_uv)
+	case 0x2590: // right half
+		push_block_quad(r, x + half_w, y, half_w, h, fg, 1, solid_uv)
+	case 0x2591: // light shade
+		push_block_quad(r, x, y, w, h, fg, 0.25, solid_uv)
+	case 0x2592: // medium shade
+		push_block_quad(r, x, y, w, h, fg, 0.5, solid_uv)
+	case 0x2593: // dark shade
+		push_block_quad(r, x, y, w, h, fg, 0.75, solid_uv)
+	case 0x2594: // upper one eighth
+		push_block_quad(r, x, y, w, eighth_h, fg, 1, solid_uv)
+	case 0x2595: // right one eighth
+		push_block_quad(r, x + w - eighth_w, y, eighth_w, h, fg, 1, solid_uv)
+	case 0x2596 ..= 0x259F: // quadrant blocks
+		mask: u8
+		switch cp {
+		case 0x2596: mask = 1 << 2 // lower left
+		case 0x2597: mask = 1 << 3 // lower right
+		case 0x2598: mask = 1 << 0 // upper left
+		case 0x2599: mask = (1 << 0) | (1 << 2) | (1 << 3)
+		case 0x259A: mask = (1 << 0) | (1 << 3)
+		case 0x259B: mask = (1 << 0) | (1 << 1) | (1 << 2)
+		case 0x259C: mask = (1 << 0) | (1 << 1) | (1 << 3)
+		case 0x259D: mask = 1 << 1 // upper right
+		case 0x259E: mask = (1 << 1) | (1 << 2)
+		case 0x259F: mask = (1 << 1) | (1 << 2) | (1 << 3)
+		}
+		if mask & (1 << 0) != 0 {
+			push_block_quad(r, x, y, half_w, half_h, fg, 1, solid_uv)
+		}
+		if mask & (1 << 1) != 0 {
+			push_block_quad(r, x + half_w, y, half_w, half_h, fg, 1, solid_uv)
+		}
+		if mask & (1 << 2) != 0 {
+			push_block_quad(r, x, y + half_h, half_w, half_h, fg, 1, solid_uv)
+		}
+		if mask & (1 << 3) != 0 {
+			push_block_quad(r, x + half_w, y + half_h, half_w, half_h, fg, 1, solid_uv)
+		}
+	}
 }
 
 @(private = "file")
@@ -428,7 +503,7 @@ reshape_row :: proc(r: ^Renderer, cache: ^Row_Cache, line: []grid.Cell, cols: in
 			x += 1
 			continue
 		}
-		if c0.cp == 0 || c0.cp < 0x20 {
+		if c0.cp == 0 || c0.cp < 0x20 || is_block_element(c0.cp) {
 			x += 1
 			continue
 		}
@@ -443,7 +518,7 @@ reshape_row :: proc(r: ^Renderer, cache: ^Row_Cache, line: []grid.Cell, cols: in
 				x += 1
 				continue
 			}
-			if c.cp == 0 || c.cp < 0x20 {
+			if c.cp == 0 || c.cp < 0x20 || is_block_element(c.cp) {
 				break
 			}
 			if face_for_style(c.style) != face || c.fg != run_fg {
@@ -704,6 +779,17 @@ renderer_render :: proc(r: ^Renderer, frame: ^Frame) {
 			if (style & grid.ST_OVERLINE) != 0 {
 				push_quad(r, {x_px, y_px + 1}, {total_w, f32(1)}, color_f4(fg), solid_uv)
 			}
+		}
+
+		// Block elements are drawn as exact cell geometry.
+		for x in 0 ..< frame.cols {
+			cell := cell_at(line, x)
+			if cell.width == 0 || !is_block_element(cell.cp) || (cell.style & grid.ST_INVISIBLE) != 0 {
+				continue
+			}
+			fg, _ := resolve_fg_bg(frame, cell, global_line, x, true)
+			total_w := cw * 2.0 if cell.width == 2 else cw
+			emit_block_element(r, cell.cp, frame.origin_x + f32(x) * cw, y_px, total_w, ch, fg, solid_uv)
 		}
 
 		// Shaped glyphs (cached by row content).
