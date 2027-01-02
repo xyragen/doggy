@@ -55,7 +55,8 @@ repository.
 
 ## Repository layout
 
-- `assets/`: logo used in this README and installed as the desktop icon.
+- `assets/`: logo used in this README and installed as the desktop icon
+  (`logo.png`, plus a 256x256 copy for the icon theme).
 - `docs/`: man pages for `doggy` and `doggyd`.
 - `Makefile`, `install.sh`, `doggy.desktop`: build, install, and desktop
   integration files.
@@ -101,8 +102,9 @@ binaries in the same directory so the client can find `doggyd` on demand.
 
 The script builds both binaries and installs `doggy` and `doggyd` to
 `$PREFIX/bin`, the shaders to `$PREFIX/share/doggy/shaders`, the desktop entry
-to `$PREFIX/share/applications`, the icon to `$PREFIX/share/pixmaps`, and the
-man pages to `$PREFIX/share/man/man1`. It uses `sudo` when the prefix is not
+to `$PREFIX/share/applications`, the icon to `$PREFIX/share/pixmaps` and
+`$PREFIX/share/icons/hicolor/256x256/apps`, and the man pages to
+`$PREFIX/share/man/man1`. It uses `sudo` when the prefix is not
 writable. `make`, `make test`, `make clean`, `sudo make install`, and
 `sudo make uninstall` are available directly and honor `PREFIX` and `DESTDIR`.
 The installed `doggy` finds its shaders relative to its own binary
